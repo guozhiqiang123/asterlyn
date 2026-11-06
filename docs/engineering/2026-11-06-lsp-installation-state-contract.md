@@ -186,3 +186,19 @@ F2.6 仍不是用户可调用的安装器：尚缺受信任目录到原生配方
 task registry 新增按 plugin+window、plugin 或 window 撤销的宿主生命周期入口。窗口销毁、插件停用及 workspace runtime 替换会清除匹配 review/工作句柄，并通过 coordinator 将未完成 job 记为 cancelled；运行中的 transport 在下一取消边界停止。撤销不删除已发布内容、不改 current/rollback，也不释放真实进程持有的 use lease。专项测试覆盖 pending review 撤销、confirmed handle 迟到执行、取消终态快照及 review/terminal DTO 序列化一致性。
 
 完整语言库 98 项、桌面库 183 项通过（另有 3 项 ignored），脚本 1,621 项、TypeScript、Clippy `-D warnings`、桌面生成协议、原生/目录协议漂移和 Windows GNU 语言服务目标编译通过。产品 registry 仍为空，所以这些命令目前无法形成真实下载；设置页/底部推荐也尚未接 review 对话框和终态事件。下一步应先定义受信任 recipe catalog 的装载/替换事务和首个上游候选，随后才把 host-owned 确认 UI 接到本协议。
+
+## F2.14 插件包配方声明与 SDK 1.16
+
+提交 `58342a9` 将安装配方从展示型 `languageServerCatalog` 中独立出来。安装包可选声明 schema 1 的 `languageServerRecipes`，但必须同时声明 `managedLanguageServers` capability 和 `host.managed-language-servers.manage` permission；三者任一缺失或出现无配方的孤立 authority 都在插件包准入阶段拒绝。旧宿主继续因未知必需 capability/permission 拒绝新包，不会把新字段静默降级成旧目录元数据。
+
+声明只包含目录中已有 server、六个受支持 target、精确版本/recipe/archive/content SHA-256、HTTPS 来源和最多 8 个 redirect origin、`tar-gzip`/`zip`/固定输出的单文件 `gzip`、下载/展开上限及 SPDX 许可身份。每个 server/target 只能有一个槽位，target 必须属于同一静态目录 server 已声明的平台。许可 notice 必须是包内 integrity 表覆盖的 UTF-8 普通文件；包准入复核原文字节摘要、控制字符、单项 128 KiB 和总计 1 MiB 上限，并只在原生 `AdmissionReport` 中保留原文，不把它序列化进 marketplace/renderer manifest 快照。声明没有脚本、命令、环境变量、任意 argv、网络或文件系统句柄。
+
+原生 serde/schemars 模型生成 SDK 类型和前端 schema；开发 SDK 升为未发布的 `1.16.0`，模板 vendored canonical tgz、SHA-256 和 lockfile integrity 同步更新，历史 1.15.0/1.14.0 字节不变。20 项插件包测试及 59 项 SDK/模板/目录专项测试通过，包含旧宿主拒绝、authority 对称性、目录/platform 关联和 notice 摘要；本步仍没有任何真实配方或上游下载地址。
+
+## F2.15 受信任目录装载与原子替换
+
+提交 `212b5d8` 把受信声明接入桌面唯一任务所有者。启动顺序改为先完成内置包升级和中断 activation 恢复，再从安装快照中逐个选择当前启用、未隔离、依赖完整且具有 content binding 的精确插件版本；每个包重新核对保留归档、不可变展开内容和当前准入 manifest。适配器把静态声明转成原生 `ManagedInstallRecipeSpec`，以插件 ID、版本和包摘要绑定 owner，取回同一次复验保留的 notice 原文，最终由 `ManagedRecipeRegistry::admit` 重新计算完整规范 recipe digest。插件声明的摘要只是输入，不能绕过原生二次准入。
+
+插件安装、启停、回滚选择、修复、历史版本删除和卸载发布新安装快照时会重建完整注册表。替换在桌面状态的一把写锁内完成：更早 installation generation 不能覆盖较新目录；同 generation 且内容完全相同是 no-op，不会因无关 marketplace 事件取消正在进行的安装；真实换包/换配方则先撤销旧 review 和未完成 job，再一次性暴露新 registry。运行中的 transport 在已有取消边界停止，已发布不可变内容、current/rollback 和真实进程 use lease 不被这层删除。任何包复验、notice 查找或规范摘要失败都用空 registry 替换并记录有界诊断，不能继续使用陈旧配方。
+
+完整语言库 99 项、桌面库 185 项通过（另有 3 项 ignored），脚本 1,621 项、TypeScript、生产构建、相关 Clippy `-D warnings`、原生/目录协议漂移及 Windows GNU 的语言服务/插件包目标检查通过；Windows 交叉检查仍有 9 项既有 target-specific unused warnings。当前已发布 LSP 0.3.19 没有 `languageServerRecipes`，所以产品 registry 仍为空，不显示真实安装动作，也不会访问网络。下一批应在用户选定首个上游前先接宿主 review UI/终态反馈；真实 recipe、启动 profile 和 F3 能力验收仍需单独决定。
