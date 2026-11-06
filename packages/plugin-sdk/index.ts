@@ -3,11 +3,19 @@
  * It intentionally has no imports from the host, Tauri, DOM, filesystem, or process APIs.
  */
 
-export const PLUGIN_SDK_VERSION = "1.15.0" as const;
+export const PLUGIN_SDK_VERSION = "1.16.0" as const;
 
 import type { LanguageServerCatalog } from "./generated-language-catalog.ts";
+import type { LanguageServerRecipes } from "./generated-language-recipes.ts";
 export type { CatalogLanguage as SdkCatalogLanguage, CatalogServer as SdkCatalogServer, CatalogPlatform as SdkCatalogPlatform } from "./generated-language-catalog.ts";
+export type {
+  LanguageServerRecipe as SdkLanguageServerRecipe,
+  LanguageServerRecipeArchiveFormat as SdkLanguageServerRecipeArchiveFormat,
+  LanguageServerRecipeLicense as SdkLanguageServerRecipeLicense,
+  LanguageServerRecipeTarget as SdkLanguageServerRecipeTarget,
+} from "./generated-language-recipes.ts";
 export type SdkLanguageServerCatalog = LanguageServerCatalog;
+export type SdkLanguageServerRecipes = LanguageServerRecipes;
 export const PLUGIN_SDK_MAJOR = 1 as const;
 
 export const SDK_PLUGIN_LOCALIZATION_LIMITS = Object.freeze({
@@ -266,6 +274,8 @@ export interface SdkPackagedLanguageServer {
 export interface SdkPluginManifest {
   /** Static metadata only. Requires languageServerCatalog; grants no installation or execution. */
   readonly languageServerCatalog?: SdkLanguageServerCatalog;
+  /** Host-admitted managed installation recipes; requires named capability and permission. */
+  readonly languageServerRecipes?: SdkLanguageServerRecipes;
   readonly dependencies?: readonly SdkPluginDependency[];
   readonly modelProviders?: readonly SdkModelProvider[];
   readonly languageServers?: readonly SdkPackagedLanguageServer[];

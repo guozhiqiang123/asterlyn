@@ -212,6 +212,7 @@ dependencies = [
  "spdx",
  "tar",
  "tempfile",
+ "url",
 ]
 
 [[package]]

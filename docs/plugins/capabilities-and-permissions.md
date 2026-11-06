@@ -1,6 +1,6 @@
 # Plugin capabilities and permissions
 
-Status: experimental public catalog rooted at Asterlyn `0.1.28`; development SDK `1.15.0` (unpublished), package schema `3`, and
+Status: experimental public catalog rooted at Asterlyn `0.1.28`; development SDK `1.16.0` (unpublished), package schema `3`, and
 plugin-host protocol `1`.
 
 Security containment in `0.1.19`: installable packages cannot receive authority from legacy raw
@@ -26,6 +26,7 @@ contributions remain available.
 | Capability ID | Plugin-facing use | Required permission(s) | Boundary |
 | --- | --- | --- | --- |
 | `languageServerCatalog` | Declare a bounded static upstream catalog | None | Metadata only; no installation, download, executable or startup authority |
+| `managedLanguageServers` | Declare bounded, integrity-covered installation recipes for catalog servers | `host.managed-language-servers.manage` | Static install intent only; the host re-admits the canonical recipe, owns review/download/storage, and grants no project execution authority |
 | `pluginDependencies` | Declare required installed/enabled plugins using stable version bounds | None | Generic lifecycle constraint; does not download packages or grant execution authority |
 | `workspaceCatalog` | Receive bounded workspace evidence for matching and discovery | `host.workspace.catalog.read` | Read-only host snapshot; no path handle or arbitrary file read |
 | `tasks` | Contribute task snapshots, hierarchy, refresh and reviewed run plans | `host.tasks.discover`; `host.tasks.execute` only when executing | Host owns trust, terminal, cancellation, output, artifacts and task state |
@@ -61,6 +62,7 @@ and raw filesystem/process/network APIs are not implicit capabilities.
 | `host.execution-targets.read` | Discover and describe bounded transient targets | Device mutation by itself; install/launch still requires admitted tool operations |
 | `host.notifications.publish` | Request one host-rendered localized notification | HTML, actions, custom duration, styling, notification history, or observation |
 | `host.language-services.execute` | Use the admitted TypeScript language-service profile for eligible TS/JS documents | Arbitrary servers, project-local TypeScript/plugins, shell access, file writes, or workspace edits |
+| `host.managed-language-servers.manage` | Make exact admitted recipes eligible for host-owned installation review | Plugin network/filesystem access, install scripts, silent confirmation, project execution, or arbitrary server launch |
 
 ## Runtime methods
 
@@ -101,6 +103,7 @@ pair fail before activation.
 | Targets/configurations | 256 entries/provider; 32 metadata entries/item |
 | Task cache | 4,096 fingerprint files/64 MiB; 16 MiB entry; 32 entries/128 MiB total |
 | Workspace state | 128 keys; 128-byte key; 16 KiB value; 256 KiB file |
+| Managed language recipes | 64 recipes; 8 redirect origins/recipe; 512 MiB download; 2 GiB expanded; 128 KiB notice/recipe; 1 MiB notices/package |
 
 Exact field-level bounds are exported as `SDK_*_LIMITS` from `@asterlyn/plugin-sdk`; native package,
 runtime, cache, and workspace-state limits remain authoritative in the host. A tighter bound is a

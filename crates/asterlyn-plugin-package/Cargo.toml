@@ -17,6 +17,7 @@ sha2.workspace = true
 spdx.workspace = true
 tar.workspace = true
 regex.workspace = true
+url = "=2.5.8"
 schemars = { version = "=0.8.22", optional = true }
 
 [[bin]]

@@ -5,8 +5,10 @@ pub use analysis_programs::{
 };
 mod language_authority;
 pub mod language_catalog;
+pub mod language_recipes;
 pub use asterlyn_plugin_dependencies::PluginDependency;
 use language_catalog::LanguageServerCatalog;
+use language_recipes::LanguageServerRecipes;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, OpenOptions};
@@ -48,6 +50,7 @@ pub const SUPPORTED_CAPABILITIES: &[&str] = &[
     "workspaceModels",
     "packagedLanguageServices",
     "languageServerCatalog",
+    "managedLanguageServers",
 ];
 pub const SUPPORTED_PERMISSIONS: &[&str] = &[
     "host.execution-targets.read",
@@ -60,6 +63,7 @@ pub const SUPPORTED_PERMISSIONS: &[&str] = &[
     "host.workspace.catalog.read",
     "host.workspace.state",
     "host.language-services.execute",
+    "host.managed-language-servers.manage",
     "host.workspace-models.execute",
 ];
 const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
@@ -94,6 +98,10 @@ pub struct AdmissionReport {
     pub files: Vec<AdmittedFile>,
     pub expanded_bytes: u64,
     pub content_digest: String,
+    /// Exact integrity-covered notice text retained for native recipe admission. It is never
+    /// serialized into renderer or marketplace snapshots.
+    #[serde(skip_serializing)]
+    pub managed_recipe_notices: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -115,6 +123,8 @@ pub struct AdmittedPluginManifest {
     pub language_servers: Vec<PackagedLanguageServer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language_server_catalog: Option<LanguageServerCatalog>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language_server_recipes: Option<LanguageServerRecipes>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_authorization: Option<TaskAuthorization>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -211,6 +221,8 @@ struct PackageManifest {
     language_servers: Vec<PackagedLanguageServer>,
     #[serde(default)]
     language_server_catalog: Option<LanguageServerCatalog>,
+    #[serde(default)]
+    language_server_recipes: Option<LanguageServerRecipes>,
     #[serde(default)]
     task_authorization: Option<TaskAuthorization>,
     #[serde(default)]
@@ -414,6 +426,21 @@ fn report_from(
         })
         .collect::<Vec<_>>();
     let expanded_bytes = admitted_files.iter().map(|file| file.size).sum();
+    let managed_recipe_notices = manifest
+        .language_server_recipes
+        .as_ref()
+        .into_iter()
+        .flat_map(LanguageServerRecipes::notice_files)
+        .filter_map(|(path, _)| {
+            files.get(path).map(|file| {
+                (
+                    path.to_owned(),
+                    String::from_utf8(file.bytes.clone())
+                        .expect("managed recipe notice was validated as UTF-8"),
+                )
+            })
+        })
+        .collect();
     let management_manifest = AdmittedPluginManifest {
         schema_version: manifest.schema_version,
         sdk_major: manifest.sdk_major,
@@ -427,6 +454,7 @@ fn report_from(
         model_providers: manifest.model_providers,
         language_servers: manifest.language_servers,
         language_server_catalog: manifest.language_server_catalog,
+        language_server_recipes: manifest.language_server_recipes,
         task_authorization: manifest.task_authorization,
         workspace_tool: manifest.workspace_tool,
         host_operations: manifest.host_operations,
@@ -445,6 +473,7 @@ fn report_from(
         files: admitted_files,
         expanded_bytes,
         content_digest,
+        managed_recipe_notices,
     }
 }
 
@@ -769,6 +798,13 @@ fn validate_manifest(
         manifest.language_server_catalog.as_ref(),
         &manifest.capabilities,
     )?;
+    language_recipes::validate_authority(
+        manifest.language_server_recipes.as_ref(),
+        manifest.language_server_catalog.as_ref(),
+        &manifest.capabilities,
+        &manifest.permissions,
+    )?;
+    validate_recipe_notice_files(manifest.language_server_recipes.as_ref(), files)?;
     if let Some(catalog) = &manifest.language_server_catalog {
         let messages = &manifest.localization.locales[&manifest.localization.default_locale];
         if catalog.label_keys().any(|key| !messages.contains_key(key)) {
@@ -794,6 +830,38 @@ fn validate_manifest(
         "host.tool.execute",
     )?;
     validate_integrity(&manifest.distribution.integrity, files)?;
+    Ok(())
+}
+
+fn validate_recipe_notice_files(
+    recipes: Option<&LanguageServerRecipes>,
+    files: &BTreeMap<String, ArchiveFile>,
+) -> Result<(), AdmissionError> {
+    let Some(recipes) = recipes else {
+        return Ok(());
+    };
+    let mut total_bytes = 0_usize;
+    for (path, expected_digest) in recipes.notice_files() {
+        let file = files
+            .get(path)
+            .filter(|_| path != MANIFEST_PATH)
+            .ok_or_else(|| contract("managed language server recipe notice is missing"))?;
+        let text = std::str::from_utf8(&file.bytes)
+            .map_err(|_| contract("managed language server recipe notice is not UTF-8"))?;
+        if file.bytes.is_empty()
+            || file.bytes.len() > language_recipes::MAX_NOTICE_BYTES
+            || text
+                .chars()
+                .any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
+            || format!("sha256:{}", file.sha256) != expected_digest
+        {
+            return Err(contract("invalid managed language server recipe notice"));
+        }
+        total_bytes = total_bytes
+            .checked_add(file.bytes.len())
+            .filter(|bytes| *bytes <= language_recipes::MAX_TOTAL_NOTICE_BYTES)
+            .ok_or_else(|| contract("managed language server recipe notices exceed their limit"))?;
+    }
     Ok(())
 }
 

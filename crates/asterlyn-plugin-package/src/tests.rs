@@ -9,6 +9,7 @@ use super::*;
 
 const RUNTIME: &[u8] = b"export function activate() {}";
 const LICENSE: &[u8] = b"MIT License";
+const MANAGED_NOTICE: &[u8] = b"Example managed language server notice\n";
 
 #[test]
 fn language_catalog_requires_named_capability_and_default_copy_but_grants_no_execution() {
@@ -61,6 +62,101 @@ fn language_catalog_requires_named_capability_and_default_copy_but_grants_no_exe
         )
         .is_err()
     );
+}
+
+#[test]
+fn managed_recipes_require_exact_authority_catalog_platform_and_integrity_covered_notice() {
+    let corpus: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../protocol/fixtures/language-server-catalog.json"
+    ))
+    .unwrap();
+    let catalog = corpus["valid"][0]["catalog"].clone();
+    let recipe = json!({
+        "serverId": "example-rust",
+        "version": "1.0.0",
+        "target": "aarch64-apple-darwin",
+        "recipeDigest": format!("sha256:{}", "a".repeat(64)),
+        "archiveDigest": format!("sha256:{}", "b".repeat(64)),
+        "contentDigest": format!("sha256:{}", "c".repeat(64)),
+        "source": "https://downloads.example.com/server.tar.gz",
+        "allowedRedirectOrigins": ["https://cdn.example.com"],
+        "format": { "kind": "tar-gzip" },
+        "downloadBytes": 1024,
+        "expandedBytes": 4096,
+        "license": {
+            "expression": "MIT",
+            "noticeUrl": "https://github.com/example/lsp/blob/v1/LICENSE",
+            "noticeDigest": digest(MANAGED_NOTICE),
+            "noticeFile": "notices/example-rust-LICENSE"
+        }
+    });
+    let package = |recipe: serde_json::Value, capability: bool, permission: bool| {
+        let manifest = manifest(|value| {
+            value["languageServerCatalog"] = catalog.clone();
+            value["languageServerRecipes"] = json!({ "schemaVersion": 1, "recipes": [recipe] });
+            value["localization"]["locales"]["en-US"]["language.rust"] = json!("Rust");
+            value["localization"]["locales"]["en-US"]["server.rust"] = json!("Example Rust server");
+            value["capabilities"] = json!(["languageServerCatalog"]);
+            if capability {
+                value["capabilities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("managedLanguageServers"));
+            }
+            value["permissions"] = if permission {
+                json!(["host.managed-language-servers.manage"])
+            } else {
+                json!([])
+            };
+            value["distribution"]["integrity"]["notices/example-rust-LICENSE"] =
+                json!(digest(MANAGED_NOTICE));
+        });
+        archive(&[
+            (MANIFEST_PATH, &manifest, EntryType::Regular),
+            ("runtime/plugin.js", RUNTIME, EntryType::Regular),
+            ("LICENSE", LICENSE, EntryType::Regular),
+            (
+                "notices/example-rust-LICENSE",
+                MANAGED_NOTICE,
+                EntryType::Regular,
+            ),
+        ])
+    };
+    let mut current = context();
+    current.supported_capabilities = SUPPORTED_CAPABILITIES;
+    current.supported_permissions = SUPPORTED_PERMISSIONS;
+    let bytes = package(recipe.clone(), true, true);
+    let report = inspect_package(&bytes, &current).unwrap();
+    assert_eq!(
+        report.managed_recipe_notices["notices/example-rust-LICENSE"],
+        std::str::from_utf8(MANAGED_NOTICE).unwrap()
+    );
+    assert_eq!(
+        report
+            .management_manifest
+            .language_server_recipes
+            .as_ref()
+            .unwrap()
+            .recipes[0]
+            .server_id,
+        "example-rust"
+    );
+    assert!(
+        serde_json::to_value(&report)
+            .unwrap()
+            .get("managedRecipeNotices")
+            .is_none()
+    );
+    assert!(inspect_package(&bytes, &context()).is_err());
+    assert!(inspect_package(&package(recipe.clone(), false, true), &current).is_err());
+    assert!(inspect_package(&package(recipe.clone(), true, false), &current).is_err());
+
+    let mut wrong_target = recipe.clone();
+    wrong_target["target"] = json!("x86_64-pc-windows-msvc");
+    assert!(inspect_package(&package(wrong_target, true, true), &current).is_err());
+    let mut wrong_notice = recipe;
+    wrong_notice["license"]["noticeDigest"] = json!(format!("sha256:{}", "d".repeat(64)));
+    assert!(inspect_package(&package(wrong_notice, true, true), &current).is_err());
 }
 
 fn context<'a>() -> AdmissionContext<'a> {

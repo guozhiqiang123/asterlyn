@@ -4,7 +4,7 @@ This package contains the public declarative types and constants used to author 
 It does not contain host implementation code and does not grant filesystem, process, network,
 credential, WebView, or shell access.
 
-The initial public baseline was SDK `1.8.0`; the current development contract is SDK `1.15.0`, SDK major `1`. Runtime-installable packages additionally
+The initial public baseline was SDK `1.8.0`; the current development contract is SDK `1.16.0`, SDK major `1`. Runtime-installable packages additionally
 use package schema `3` and plugin-host protocol `1`; those are independent compatibility axes.
 
 SDK `1.12.0` adds the host-owned `rust-analyzer` profile alongside the TypeScript contribution introduced in SDK `1.11.0`. Rust requires host 0.1.21 or later. This canonical SDK artifact is development-only until a compatible host Release publishes it. SDK `1.10.0` replaces runtime-installable package-authored executable/argument declarations with
@@ -96,3 +96,16 @@ remain unselected. Unknown required capability IDs cause older hosts to reject t
 The canonical `asterlyn-plugin-sdk-1.15.0.tgz` is **development-only**, not a published host Release.
 The historical 1.14.0 artifact and published LSP package remain unchanged. Installation recipes,
 management requests and runtime profiles will be introduced separately after their own acceptance.
+
+## Development managed-recipe contract (1.16.0)
+
+`languageServerRecipes` is an optional static manifest declaration generated from the native
+package-admission model. A runtime package must declare both `managedLanguageServers` and
+`host.managed-language-servers.manage`; an authority declaration without recipes is rejected too.
+Every recipe is limited to a catalog server/platform, a fixed archive format, exact HTTPS source,
+digests and resource limits, plus an integrity-covered UTF-8 notice. It cannot contain install
+scripts, commands, environment variables or arbitrary executable arguments. The desktop host must
+still recalculate and admit the complete native recipe digest before displaying an install action.
+
+The canonical `asterlyn-plugin-sdk-1.16.0.tgz` is **development-only**. It does not select or ship an
+upstream language server, and it does not change the published 1.14.0 or development 1.15.0 bytes.
