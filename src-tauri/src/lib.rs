@@ -449,6 +449,7 @@ pub fn run() {
             list_managed_language_recipes,
             prepare_managed_language_install,
             confirm_managed_language_install,
+            cancel_managed_language_install_review,
             cancel_managed_language_install,
             open_language_document,
             change_language_document,

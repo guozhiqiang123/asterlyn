@@ -231,6 +231,30 @@ pub(crate) fn confirm_managed_language_install(
 }
 
 #[tauri::command]
+pub(crate) fn cancel_managed_language_install_review(
+    plugin_id: String,
+    review_id: String,
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    active: State<'_, ActiveWorkspaces>,
+    marketplace: State<'_, PluginMarketplaceCoordinator>,
+    state: State<'_, ManagedLanguageInstallationState>,
+) -> Result<(), ManagedInstallError> {
+    if !management_opaque(&review_id, 128) {
+        return Err(ManagedInstallError::InvalidRequest);
+    }
+    let authority = resolve_management_authority(
+        &app,
+        &active,
+        &marketplace,
+        window.label(),
+        &plugin_id,
+        None,
+    )?;
+    state.cancel_review(&authority, &review_id)
+}
+
+#[tauri::command]
 pub(crate) fn cancel_managed_language_install(
     plugin_id: String,
     operation_id: String,

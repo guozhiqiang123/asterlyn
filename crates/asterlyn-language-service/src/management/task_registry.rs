@@ -227,6 +227,36 @@ impl ManagedInstallationTaskRegistry {
         })
     }
 
+    pub fn cancel_review(
+        &self,
+        authority: &ManagementAuthority,
+        review_id: &str,
+    ) -> Result<(), ManagedInstallError> {
+        let mut state = self.lock()?;
+        let pending = state
+            .pending
+            .get(review_id)
+            .ok_or(ManagedInstallError::StaleReview)?;
+        if &pending.authority != authority {
+            return Err(ManagedInstallError::StaleReview);
+        }
+        match self.inner.executor.cancel_review(authority, review_id) {
+            Ok(()) => {
+                state.pending.remove(review_id);
+                Ok(())
+            }
+            Err(error) => {
+                if matches!(
+                    error,
+                    ManagedInstallError::StaleReview | ManagedInstallError::NotFound
+                ) {
+                    state.pending.remove(review_id);
+                }
+                Err(error)
+            }
+        }
+    }
+
     pub fn cancel_install(
         &self,
         authority: &ManagementAuthority,
@@ -497,6 +527,39 @@ mod tests {
             tasks.snapshot().unwrap().operations[0].phase,
             ManagedOperationPhase::Cancelled
         );
+    }
+
+    #[test]
+    fn pending_review_cancel_is_exact_and_immediately_releases_the_review() {
+        let (_directory, executor, tasks) = tasks();
+        let owner = authority("one");
+        let reference = tasks
+            .recipe_summaries(&owner, "aarch64-apple-darwin")
+            .unwrap()
+            .pop()
+            .unwrap()
+            .reference;
+        let now = Instant::now();
+        let details = tasks.prepare_install(&owner, &reference, now).unwrap();
+        assert_eq!(
+            tasks.cancel_review(&authority("two"), &details.review.id),
+            Err(ManagedInstallError::StaleReview)
+        );
+        tasks.cancel_review(&owner, &details.review.id).unwrap();
+        assert!(matches!(
+            tasks.confirm_install(&owner, &details.review.id, now),
+            Err(ManagedInstallError::StaleReview)
+        ));
+        assert!(matches!(
+            executor.confirm(&owner, &details.review.id, now),
+            Err(ManagedInstallError::StaleReview)
+        ));
+
+        let replacement = tasks.prepare_install(&owner, &reference, now).unwrap();
+        let work = tasks
+            .confirm_install(&owner, &replacement.review.id, now)
+            .unwrap();
+        tasks.cancel_install(&owner, work.operation_id()).unwrap();
     }
 
     #[test]

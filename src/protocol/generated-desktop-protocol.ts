@@ -55,6 +55,7 @@ export interface DesktopCommandMap {
   list_managed_language_recipes: { args: { pluginId: string; }; result: ManagedLanguageRecipeCatalog };
   prepare_managed_language_install: { args: { pluginId: string; serverId: string; recipeDigest: string; }; result: ManagedLanguageInstallReview };
   confirm_managed_language_install: { args: { pluginId: string; reviewId: string; }; result: ManagedLanguageInstallStarted };
+  cancel_managed_language_install_review: { args: { pluginId: string; reviewId: string; }; result: void };
   cancel_managed_language_install: { args: { pluginId: string; operationId: string; }; result: void };
   start_language_service: { args: { workspaceRoot: string; reviewId: string; serverId?: string; remember?: boolean; refreshModel?: boolean; }; result: string };
   open_language_document: { args: { workspaceRoot: string; sessionId: string; uri: string; languageId: string; version: number; text: string; }; result: void };
@@ -232,6 +233,7 @@ export const DESKTOP_RESULT_VALIDATORS: {
   list_managed_language_recipes: "featureScoped",
   prepare_managed_language_install: "featureScoped",
   confirm_managed_language_install: "featureScoped",
+  cancel_managed_language_install_review: "void",
   cancel_managed_language_install: "void",
   start_language_service: "string",
   open_language_document: "void",

@@ -55,6 +55,16 @@ export async function confirmManagedLanguageInstall(
   );
 }
 
+export async function cancelManagedLanguageInstallReview(
+  pluginId: string,
+  reviewId: string,
+): Promise<void> {
+  await invokeDesktopCommandUnvalidated("cancel_managed_language_install_review", {
+    pluginId,
+    reviewId,
+  });
+}
+
 export async function cancelManagedLanguageInstall(
   pluginId: string,
   operationId: string,

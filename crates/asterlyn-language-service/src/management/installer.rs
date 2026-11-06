@@ -58,6 +58,14 @@ impl ManagedInstallationExecutor {
         self.lock()?.confirm(authority, review_id, now)
     }
 
+    pub fn cancel_review(
+        &self,
+        authority: &ManagementAuthority,
+        review_id: &str,
+    ) -> Result<(), ManagedInstallError> {
+        self.lock()?.cancel_review(authority, review_id)
+    }
+
     pub fn cancel(
         &self,
         authority: &ManagementAuthority,

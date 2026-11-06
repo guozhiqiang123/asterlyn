@@ -351,6 +351,14 @@ impl ManagedLanguageInstallationState {
         })
     }
 
+    pub(crate) fn cancel_review(
+        &self,
+        authority: &ManagementAuthority,
+        review_id: &str,
+    ) -> Result<(), ManagedInstallError> {
+        self.current_tasks()?.0.cancel_review(authority, review_id)
+    }
+
     pub(crate) fn cancel_install(
         &self,
         authority: &ManagementAuthority,

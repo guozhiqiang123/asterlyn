@@ -406,6 +406,26 @@ impl ManagedInstallationCoordinator {
         Ok(ManagedOperationTicket { id, cancelled })
     }
 
+    /// Discard one unconfirmed review without affecting other work owned by the
+    /// same plugin/window authority.
+    pub fn cancel_review(
+        &mut self,
+        authority: &ManagementAuthority,
+        review_id: &str,
+    ) -> Result<(), ManagedInstallError> {
+        self.current()?;
+        let review = self
+            .reviews
+            .get(review_id)
+            .ok_or(ManagedInstallError::StaleReview)?;
+        authority.validate(&review.public.artifact.server)?;
+        if &review.authority != authority {
+            return Err(ManagedInstallError::StaleReview);
+        }
+        self.reviews.remove(review_id);
+        Ok(())
+    }
+
     /// Bind a native execution adapter to the exact plan that was reviewed and
     /// confirmed before it performs any blocking acquisition work.
     pub fn validate_install_execution(
