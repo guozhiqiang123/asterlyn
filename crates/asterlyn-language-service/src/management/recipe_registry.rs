@@ -39,7 +39,7 @@ pub struct ManagedRecipeSummary {
     pub license: ManagedRecipeLicense,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagedRegisteredRecipe {
     owner: RecipeOwner,
     recipe: ManagedInstallRecipe,
@@ -75,7 +75,7 @@ impl ManagedRegisteredRecipe {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ManagedRecipeRegistry {
     entries: BTreeMap<RecipeKey, ManagedRegisteredRecipe>,
 }

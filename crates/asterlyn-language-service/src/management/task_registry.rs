@@ -127,6 +127,10 @@ impl ManagedInstallationTaskRegistry {
         self.inner.recipes.summaries(authority, current_target)
     }
 
+    pub fn recipes_match(&self, recipes: &ManagedRecipeRegistry) -> bool {
+        &self.inner.recipes == recipes
+    }
+
     pub fn prepare_install(
         &self,
         authority: &ManagementAuthority,
@@ -264,6 +268,12 @@ impl ManagedInstallationTaskRegistry {
         self.revoke_matching(|authority| authority.window_id == window_id)
     }
 
+    /// Revoke every transient review and job before a host atomically replaces the recipe set.
+    /// Published content and use leases remain durable installation facts.
+    pub fn revoke_all(&self) -> Result<(), ManagedInstallError> {
+        self.revoke_matching(|_| true)
+    }
+
     /// Consumes the work exactly once. Hosts run this inside their bounded
     /// blocking pool and then publish a fresh snapshot; no callback occurs here.
     pub fn execute_install_blocking(
@@ -361,16 +371,21 @@ impl ManagedInstallationTaskRegistry {
                 .entry((authority.plugin_id.clone(), authority.window_id.clone()))
                 .or_insert_with(|| authority.clone());
         }
+        let mut first_error = None;
         for mut authority in authorities.into_values() {
             authority.enabled = false;
             authority.may_manage = false;
-            self.inner.executor.reconcile_authority(&authority)?;
+            if let Err(error) = self.inner.executor.reconcile_authority(&authority)
+                && first_error.is_none()
+            {
+                first_error = Some(error);
+            }
         }
         state
             .pending
             .retain(|_, pending| !matches(&pending.authority));
         state.active.retain(|_, active| !matches(&active.authority));
-        Ok(())
+        first_error.map_or(Ok(()), Err)
     }
 }
 
@@ -566,6 +581,38 @@ mod tests {
             tasks.cancel_install(&owner, &operation_id),
             Err(ManagedInstallError::NotFound)
         );
+        assert_eq!(
+            tasks.execute_install_blocking(work),
+            Err(ManagedInstallError::NotFound)
+        );
+        assert_eq!(
+            executor.snapshot().unwrap().operations[0].phase,
+            ManagedOperationPhase::Cancelled
+        );
+    }
+
+    #[test]
+    fn catalog_replacement_revokes_every_transient_authority() {
+        let (_directory, executor, tasks) = tasks();
+        let first = authority("one");
+        let second = authority("two");
+        let reference = tasks
+            .recipe_summaries(&first, "aarch64-apple-darwin")
+            .unwrap()
+            .pop()
+            .unwrap()
+            .reference;
+        let now = Instant::now();
+        let pending = tasks.prepare_install(&first, &reference, now).unwrap();
+        let confirmed = tasks.prepare_install(&second, &reference, now).unwrap();
+        let work = tasks
+            .confirm_install(&second, &confirmed.review.id, now)
+            .unwrap();
+        tasks.revoke_all().unwrap();
+        assert!(matches!(
+            executor.confirm(&first, &pending.review.id, now),
+            Err(ManagedInstallError::StaleReview)
+        ));
         assert_eq!(
             tasks.execute_install_blocking(work),
             Err(ManagedInstallError::NotFound)

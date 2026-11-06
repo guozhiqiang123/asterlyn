@@ -328,9 +328,27 @@ pub fn run() {
             app.manage(diagnostics);
             app.state::<LanguageServiceManager>()
                 .set_debug(std::env::var("ASTERLYN_LSP_TRACE").as_deref() == Ok("1"));
-            app.manage(ManagedLanguageInstallationState::open(app.handle()));
             ensure_bundled_plugins(app.handle()).map_err(std::io::Error::other)?;
-            recover_interrupted_plugin_activations(app.handle()).map_err(std::io::Error::other)?;
+            let installations = recover_interrupted_plugin_activations(app.handle())
+                .map_err(std::io::Error::other)?;
+            let recipes = load_managed_recipe_registry(app.handle(), &installations)
+                .unwrap_or_else(|error| {
+                    app.state::<DiagnosticsLog>().record(
+                        "warn",
+                        "language-services",
+                        "managed-recipes.startup-failed",
+                        None,
+                        serde_json::json!({
+                            "reason": error.chars().take(512).collect::<String>()
+                        }),
+                    );
+                    asterlyn_language_service::management::ManagedRecipeRegistry::default()
+                });
+            app.manage(ManagedLanguageInstallationState::open(
+                app.handle(),
+                installations.generation,
+                recipes,
+            ));
             let plugin_hosts = build_plugin_host_supervisor(app.handle().clone())
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
             supervise_plugin_host_terminations(app.handle().clone(), &plugin_hosts)

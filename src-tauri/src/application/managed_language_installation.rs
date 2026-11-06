@@ -5,7 +5,7 @@ use asterlyn_language_service::management::{
     ManagementAuthority,
 };
 use serde::{Serialize, Serializer};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
@@ -164,23 +164,35 @@ pub(crate) struct ManagedLanguageInstallationState {
 
 enum ManagedLanguageInstallationAvailability {
     Available {
-        tasks: ManagedInstallationTaskRegistry,
+        executor: ManagedInstallationExecutor,
+        tasks: RwLock<ManagedRecipeTasks>,
         platform: &'static str,
         target: &'static str,
     },
     Unavailable(ManagedInstallError),
 }
 
+struct ManagedRecipeTasks {
+    installation_generation: u64,
+    registry: ManagedInstallationTaskRegistry,
+}
+
 impl ManagedLanguageInstallationState {
-    pub(crate) fn open(app: &tauri::AppHandle) -> Self {
+    pub(crate) fn open(
+        app: &tauri::AppHandle,
+        installation_generation: u64,
+        recipes: ManagedRecipeRegistry,
+    ) -> Self {
         Self {
-            state: Self::open_available(app)
+            state: Self::open_available(app, installation_generation, recipes)
                 .unwrap_or_else(ManagedLanguageInstallationAvailability::Unavailable),
         }
     }
 
     fn open_available(
         app: &tauri::AppHandle,
+        installation_generation: u64,
+        recipes: ManagedRecipeRegistry,
     ) -> Result<ManagedLanguageInstallationAvailability, ManagedInstallError> {
         let root = app
             .path()
@@ -198,54 +210,100 @@ impl ManagedLanguageInstallationState {
                 .as_millis()
         );
         let executor = ManagedInstallationExecutor::open(root, epoch)?;
-        let tasks =
-            ManagedInstallationTaskRegistry::new(executor, ManagedRecipeRegistry::default());
+        let tasks = ManagedInstallationTaskRegistry::new(executor.clone(), recipes);
         Ok(ManagedLanguageInstallationAvailability::Available {
-            tasks,
+            executor,
+            tasks: RwLock::new(ManagedRecipeTasks {
+                installation_generation,
+                registry: tasks,
+            }),
             platform,
             target,
         })
     }
 
-    pub(crate) fn environment(&self) -> Result<ManagedLanguageEnvironment, ManagedInstallError> {
+    /// Replace the complete trusted recipe set as one host-owned transaction. Every review and
+    /// active job from the previous package identities is revoked before the new set is visible.
+    pub(crate) fn replace_recipes(
+        &self,
+        installation_generation: u64,
+        recipes: ManagedRecipeRegistry,
+    ) -> Result<(), ManagedInstallError> {
+        match &self.state {
+            ManagedLanguageInstallationAvailability::Available {
+                executor, tasks, ..
+            } => {
+                let mut current = tasks
+                    .write()
+                    .map_err(|_| ManagedInstallError::StorageFailed)?;
+                if installation_generation < current.installation_generation {
+                    return Ok(());
+                }
+                if installation_generation == current.installation_generation
+                    && current.registry.recipes_match(&recipes)
+                {
+                    return Ok(());
+                }
+                let revocation = current.registry.revoke_all();
+                *current = ManagedRecipeTasks {
+                    installation_generation,
+                    registry: ManagedInstallationTaskRegistry::new(executor.clone(), recipes),
+                };
+                revocation
+            }
+            ManagedLanguageInstallationAvailability::Unavailable(error) => Err(*error),
+        }
+    }
+
+    fn current_tasks(
+        &self,
+    ) -> Result<(ManagedInstallationTaskRegistry, &'static str, &'static str), ManagedInstallError>
+    {
         match &self.state {
             ManagedLanguageInstallationAvailability::Available {
                 tasks,
                 platform,
                 target,
                 ..
-            } => {
-                let installation = tasks.snapshot()?;
-                Ok(ManagedLanguageEnvironment {
-                    protocol_version: 1,
-                    platform,
-                    target,
-                    installation,
-                })
-            }
+            } => Ok((
+                tasks
+                    .read()
+                    .map_err(|_| ManagedInstallError::StorageFailed)?
+                    .registry
+                    .clone(),
+                platform,
+                target,
+            )),
             ManagedLanguageInstallationAvailability::Unavailable(error) => Err(*error),
         }
+    }
+
+    pub(crate) fn environment(&self) -> Result<ManagedLanguageEnvironment, ManagedInstallError> {
+        let (tasks, platform, target) = self.current_tasks()?;
+        let installation = tasks.snapshot()?;
+        Ok(ManagedLanguageEnvironment {
+            protocol_version: 1,
+            platform,
+            target,
+            installation,
+        })
     }
 
     pub(crate) fn recipe_catalog(
         &self,
         authority: &ManagementAuthority,
     ) -> Result<ManagedLanguageRecipeCatalog, ManagedInstallError> {
-        match &self.state {
-            ManagedLanguageInstallationAvailability::Available { tasks, target, .. } => {
-                let recipes = tasks
-                    .recipe_summaries(authority, target)?
-                    .into_iter()
-                    .map(ManagedLanguageRecipeSummary::from)
-                    .collect();
-                Ok(ManagedLanguageRecipeCatalog {
-                    protocol_version: 1,
-                    target,
-                    recipes,
-                })
-            }
-            ManagedLanguageInstallationAvailability::Unavailable(error) => Err(*error),
-        }
+        let (tasks, _, target) = self.current_tasks()?;
+        let recipes = tasks
+            .recipe_summaries(authority, target)?
+            .into_iter()
+            .map(ManagedLanguageRecipeSummary::from)
+            .collect();
+        Ok(ManagedLanguageRecipeCatalog {
+            protocol_version: 1,
+            target,
+            recipes,
+        })
     }
 
     pub(crate) fn prepare_install(
@@ -255,31 +313,27 @@ impl ManagedLanguageInstallationState {
         recipe_digest: String,
         now: Instant,
     ) -> Result<ManagedLanguageInstallReview, ManagedInstallError> {
-        match &self.state {
-            ManagedLanguageInstallationAvailability::Available { tasks, target, .. } => {
-                let reference = ManagedRecipeReference {
-                    server: ManagedServerId {
-                        plugin_id: authority.plugin_id.clone(),
-                        server_id,
-                    },
-                    target: (*target).into(),
-                    recipe_digest,
-                };
-                let details = tasks.prepare_install(authority, &reference, now)?;
-                Ok(ManagedLanguageInstallReview {
-                    protocol_version: 1,
-                    review_id: details.review.id,
-                    kind: details.review.kind,
-                    artifact: details.review.artifact,
-                    index_revision: details.review.index_revision,
-                    download_bytes: details.review.download_bytes,
-                    expanded_bytes: details.review.expanded_bytes,
-                    recipe: details.recipe.into(),
-                    notice_text: details.notice_text,
-                })
-            }
-            ManagedLanguageInstallationAvailability::Unavailable(error) => Err(*error),
-        }
+        let (tasks, _, target) = self.current_tasks()?;
+        let reference = ManagedRecipeReference {
+            server: ManagedServerId {
+                plugin_id: authority.plugin_id.clone(),
+                server_id,
+            },
+            target: target.into(),
+            recipe_digest,
+        };
+        let details = tasks.prepare_install(authority, &reference, now)?;
+        Ok(ManagedLanguageInstallReview {
+            protocol_version: 1,
+            review_id: details.review.id,
+            kind: details.review.kind,
+            artifact: details.review.artifact,
+            index_revision: details.review.index_revision,
+            download_bytes: details.review.download_bytes,
+            expanded_bytes: details.review.expanded_bytes,
+            recipe: details.recipe.into(),
+            notice_text: details.notice_text,
+        })
     }
 
     pub(crate) fn confirm_install(
@@ -288,17 +342,13 @@ impl ManagedLanguageInstallationState {
         review_id: &str,
         now: Instant,
     ) -> Result<ManagedLanguageInstallWork, ManagedInstallError> {
-        match &self.state {
-            ManagedLanguageInstallationAvailability::Available { tasks, .. } => {
-                let work = tasks.confirm_install(authority, review_id, now)?;
-                Ok(ManagedLanguageInstallWork {
-                    operation_id: work.operation_id().to_owned(),
-                    tasks: tasks.clone(),
-                    work,
-                })
-            }
-            ManagedLanguageInstallationAvailability::Unavailable(error) => Err(*error),
-        }
+        let (tasks, _, _) = self.current_tasks()?;
+        let work = tasks.confirm_install(authority, review_id, now)?;
+        Ok(ManagedLanguageInstallWork {
+            operation_id: work.operation_id().to_owned(),
+            tasks,
+            work,
+        })
     }
 
     pub(crate) fn cancel_install(
@@ -306,12 +356,9 @@ impl ManagedLanguageInstallationState {
         authority: &ManagementAuthority,
         operation_id: &str,
     ) -> Result<(), ManagedInstallError> {
-        match &self.state {
-            ManagedLanguageInstallationAvailability::Available { tasks, .. } => {
-                tasks.cancel_install(authority, operation_id)
-            }
-            ManagedLanguageInstallationAvailability::Unavailable(error) => Err(*error),
-        }
+        self.current_tasks()?
+            .0
+            .cancel_install(authority, operation_id)
     }
 
     pub(crate) fn revoke_plugin_window(
@@ -319,30 +366,17 @@ impl ManagedLanguageInstallationState {
         plugin_id: &str,
         window_id: &str,
     ) -> Result<(), ManagedInstallError> {
-        match &self.state {
-            ManagedLanguageInstallationAvailability::Available { tasks, .. } => {
-                tasks.revoke_plugin_window(plugin_id, window_id)
-            }
-            ManagedLanguageInstallationAvailability::Unavailable(error) => Err(*error),
-        }
+        self.current_tasks()?
+            .0
+            .revoke_plugin_window(plugin_id, window_id)
     }
 
     pub(crate) fn revoke_plugin(&self, plugin_id: &str) -> Result<(), ManagedInstallError> {
-        match &self.state {
-            ManagedLanguageInstallationAvailability::Available { tasks, .. } => {
-                tasks.revoke_plugin(plugin_id)
-            }
-            ManagedLanguageInstallationAvailability::Unavailable(error) => Err(*error),
-        }
+        self.current_tasks()?.0.revoke_plugin(plugin_id)
     }
 
     pub(crate) fn revoke_window(&self, window_id: &str) -> Result<(), ManagedInstallError> {
-        match &self.state {
-            ManagedLanguageInstallationAvailability::Available { tasks, .. } => {
-                tasks.revoke_window(window_id)
-            }
-            ManagedLanguageInstallationAvailability::Unavailable(error) => Err(*error),
-        }
+        self.current_tasks()?.0.revoke_window(window_id)
     }
 }
 
@@ -393,14 +427,14 @@ mod tests {
     use super::{
         ManagedInstallError, ManagedInstallationExecutor, ManagedInstallationTaskRegistry,
         ManagedLanguageInstallationAvailability, ManagedLanguageInstallationState,
-        ManagedRecipeRegistry, ManagementAuthority, native_environment,
+        ManagedRecipeRegistry, ManagedRecipeTasks, ManagementAuthority, native_environment,
     };
     use asterlyn_language_service::management::{
         MANAGED_INSTALL_RECIPE_SCHEMA_VERSION, ManagedArchiveFormat, ManagedInstallRecipeSpec,
         ManagedRecipeCatalogEntry, ManagedRecipeLicense, ManagedServerId,
     };
     use sha2::{Digest, Sha256};
-    use std::time::Instant;
+    use std::{sync::RwLock, time::Instant};
 
     const NOTICE: &str = "fixture license notice\n";
 
@@ -479,11 +513,17 @@ mod tests {
             "desktop-empty-registry".into(),
         )
         .expect("installation executor");
-        let tasks =
-            ManagedInstallationTaskRegistry::new(executor, ManagedRecipeRegistry::default());
+        let tasks = ManagedInstallationTaskRegistry::new(
+            executor.clone(),
+            ManagedRecipeRegistry::default(),
+        );
         let state = ManagedLanguageInstallationState {
             state: ManagedLanguageInstallationAvailability::Available {
-                tasks,
+                executor,
+                tasks: RwLock::new(ManagedRecipeTasks {
+                    installation_generation: 1,
+                    registry: tasks,
+                }),
                 platform: "macos-arm64",
                 target: "aarch64-apple-darwin",
             },
@@ -531,10 +571,14 @@ mod tests {
             "desktop-confirmed-work".into(),
         )
         .expect("installation executor");
-        let tasks = ManagedInstallationTaskRegistry::new(executor, recipe_registry());
+        let tasks = ManagedInstallationTaskRegistry::new(executor.clone(), recipe_registry());
         let state = ManagedLanguageInstallationState {
             state: ManagedLanguageInstallationAvailability::Available {
-                tasks,
+                executor,
+                tasks: RwLock::new(ManagedRecipeTasks {
+                    installation_generation: 1,
+                    registry: tasks,
+                }),
                 platform: "macos-arm64",
                 target: "aarch64-apple-darwin",
             },
@@ -557,8 +601,8 @@ mod tests {
         let review = state
             .prepare_install(
                 &authority,
-                recipe.reference.server.server_id,
-                recipe.reference.recipe_digest,
+                recipe.reference.server.server_id.clone(),
+                recipe.reference.recipe_digest.clone(),
                 Instant::now(),
             )
             .expect("install review");
@@ -581,5 +625,80 @@ mod tests {
             completion["installation"]["operations"][0]["phase"],
             "cancelled"
         );
+    }
+
+    #[test]
+    fn recipe_replacement_is_atomic_and_revokes_old_reviews() {
+        let directory = tempfile::tempdir().expect("temporary installation store");
+        let executor = ManagedInstallationExecutor::open(
+            directory.path().join("managed-language"),
+            "desktop-recipe-replacement".into(),
+        )
+        .expect("installation executor");
+        let tasks = ManagedInstallationTaskRegistry::new(executor.clone(), recipe_registry());
+        let state = ManagedLanguageInstallationState {
+            state: ManagedLanguageInstallationAvailability::Available {
+                executor,
+                tasks: RwLock::new(ManagedRecipeTasks {
+                    installation_generation: 10,
+                    registry: tasks,
+                }),
+                platform: "macos-arm64",
+                target: "aarch64-apple-darwin",
+            },
+        };
+        let authority = ManagementAuthority {
+            window_id: "main".into(),
+            activation: 1,
+            plugin_id: "dev.asterlyn.lsp-manager".into(),
+            plugin_version: "1.0.0".into(),
+            package_digest: hash(b"plugin-package"),
+            enabled: true,
+            may_manage: true,
+        };
+        let recipe = state
+            .recipe_catalog(&authority)
+            .unwrap()
+            .recipes
+            .pop()
+            .unwrap();
+        let review = state
+            .prepare_install(
+                &authority,
+                recipe.reference.server.server_id.clone(),
+                recipe.reference.recipe_digest.clone(),
+                Instant::now(),
+            )
+            .unwrap();
+
+        state.replace_recipes(10, recipe_registry()).unwrap();
+        let still_valid = state
+            .confirm_install(&authority, &review.review_id, Instant::now())
+            .expect("unchanged catalog keeps its review");
+        let operation_id = still_valid.started().operation_id().to_owned();
+        state.cancel_install(&authority, &operation_id).unwrap();
+        assert_eq!(
+            serde_json::to_value(still_valid.execute()).unwrap()["outcome"],
+            "cancelled"
+        );
+        let replaced_review = state
+            .prepare_install(
+                &authority,
+                recipe.reference.server.server_id,
+                recipe.reference.recipe_digest,
+                Instant::now(),
+            )
+            .unwrap();
+
+        state
+            .replace_recipes(11, ManagedRecipeRegistry::default())
+            .unwrap();
+        assert!(state.recipe_catalog(&authority).unwrap().recipes.is_empty());
+        assert!(matches!(
+            state.confirm_install(&authority, &replaced_review.review_id, Instant::now()),
+            Err(ManagedInstallError::StaleReview)
+        ));
+        state.replace_recipes(10, recipe_registry()).unwrap();
+        assert!(state.recipe_catalog(&authority).unwrap().recipes.is_empty());
     }
 }

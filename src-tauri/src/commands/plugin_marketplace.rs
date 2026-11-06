@@ -38,6 +38,7 @@ use super::plugin_marketplace_verification::{
 mod bundled;
 pub(crate) const INSTALLATIONS_CHANGED: &str = "asterlyn://plugin-installations-changed";
 fn publish_installations(app: &tauri::AppHandle, snapshot: &PluginInstallationSnapshot) {
+    super::managed_language_installation::refresh_managed_recipe_registry(app, snapshot);
     let _ = app.emit(INSTALLATIONS_CHANGED, snapshot.generation);
 }
 

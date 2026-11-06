@@ -1,6 +1,12 @@
-use asterlyn_language_service::management::{ManagedInstallError, ManagementAuthority};
+use asterlyn_language_service::management::{
+    MANAGED_INSTALL_RECIPE_SCHEMA_VERSION, ManagedArchiveFormat, ManagedInstallError,
+    ManagedInstallRecipeSpec, ManagedRecipeCatalogEntry, ManagedRecipeLicense,
+    ManagedRecipeRegistry, ManagedServerId, ManagementAuthority,
+};
+use asterlyn_plugin_marketplace::PluginInstallationSnapshot;
+use asterlyn_plugin_package::language_recipes::LanguageServerRecipeArchiveFormat;
 use std::time::Instant;
-use tauri::{Emitter, State, WebviewWindow};
+use tauri::{Emitter, Manager, State, WebviewWindow};
 
 use crate::application::{
     ActiveWorkspaces, ManagedLanguageEnvironment, ManagedLanguageInstallCompletion,
@@ -16,6 +22,122 @@ use super::{
 
 pub(crate) const MANAGED_LANGUAGE_INSTALLATION_EVENT: &str =
     "asterlyn://managed-language-installation-event";
+
+pub(crate) fn load_managed_recipe_registry(
+    app: &tauri::AppHandle,
+    snapshot: &PluginInstallationSnapshot,
+) -> Result<ManagedRecipeRegistry, String> {
+    let mut entries = Vec::new();
+    for plugin in snapshot.plugins.iter().filter(|plugin| plugin.enabled) {
+        let selection = select_installed_plugin(snapshot, &plugin.plugin_id)?;
+        let report = inspect_verified_installed_package(
+            app,
+            &plugin.plugin_id,
+            &selection.repository,
+            &selection.version,
+            &selection.package_digest,
+            Some(&selection.content_digest),
+        )?;
+        let Some(recipes) = report.management_manifest.language_server_recipes.as_ref() else {
+            continue;
+        };
+        entries.extend(managed_recipe_entries(
+            &plugin.plugin_id,
+            &selection.version,
+            &selection.package_digest,
+            recipes,
+            &report.managed_recipe_notices,
+        )?);
+    }
+    ManagedRecipeRegistry::admit(entries)
+        .map_err(|error| format!("managed language recipe catalog was rejected: {error:?}"))
+}
+
+fn managed_recipe_entries(
+    plugin_id: &str,
+    plugin_version: &str,
+    package_digest: &str,
+    recipes: &asterlyn_plugin_package::language_recipes::LanguageServerRecipes,
+    notices: &std::collections::BTreeMap<String, String>,
+) -> Result<Vec<ManagedRecipeCatalogEntry>, String> {
+    recipes
+        .recipes
+        .iter()
+        .map(|recipe| {
+            let notice_text = notices
+                .get(&recipe.license.notice_file)
+                .cloned()
+                .ok_or_else(|| {
+                    format!("managed language recipe notice is unavailable for {plugin_id}")
+                })?;
+            Ok(ManagedRecipeCatalogEntry {
+                plugin_version: plugin_version.into(),
+                package_digest: package_digest.into(),
+                spec: ManagedInstallRecipeSpec {
+                    schema_version: MANAGED_INSTALL_RECIPE_SCHEMA_VERSION,
+                    server: ManagedServerId {
+                        plugin_id: plugin_id.into(),
+                        server_id: recipe.server_id.clone(),
+                    },
+                    version: recipe.version.clone(),
+                    target: recipe.target.as_str().into(),
+                    recipe_digest: recipe.recipe_digest.clone(),
+                    archive_digest: recipe.archive_digest.clone(),
+                    content_digest: recipe.content_digest.clone(),
+                    source: recipe.source.clone(),
+                    allowed_redirect_origins: recipe.allowed_redirect_origins.clone(),
+                    format: managed_archive_format(&recipe.format),
+                    download_bytes: recipe.download_bytes,
+                    expanded_bytes: recipe.expanded_bytes,
+                    license: ManagedRecipeLicense {
+                        expression: recipe.license.expression.clone(),
+                        notice_url: recipe.license.notice_url.clone(),
+                        notice_digest: recipe.license.notice_digest.clone(),
+                    },
+                },
+                notice_text,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn refresh_managed_recipe_registry(
+    app: &tauri::AppHandle,
+    snapshot: &PluginInstallationSnapshot,
+) {
+    let (recipes, load_error) = match load_managed_recipe_registry(app, snapshot) {
+        Ok(recipes) => (recipes, None),
+        Err(error) => (ManagedRecipeRegistry::default(), Some(error)),
+    };
+    let replace_error = app
+        .state::<ManagedLanguageInstallationState>()
+        .replace_recipes(snapshot.generation, recipes)
+        .err()
+        .map(|error| format!("{error:?}"));
+    if let Some(reason) = load_error.or(replace_error) {
+        app.state::<crate::application::DiagnosticsLog>().record(
+            "warn",
+            "language-services",
+            "managed-recipes.refresh-failed",
+            None,
+            serde_json::json!({"reason": reason.chars().take(512).collect::<String>()}),
+        );
+    }
+}
+
+fn managed_archive_format(format: &LanguageServerRecipeArchiveFormat) -> ManagedArchiveFormat {
+    match format {
+        LanguageServerRecipeArchiveFormat::TarGzip => ManagedArchiveFormat::TarGzip,
+        LanguageServerRecipeArchiveFormat::Zip => ManagedArchiveFormat::Zip,
+        LanguageServerRecipeArchiveFormat::Gzip {
+            output_path,
+            executable,
+        } => ManagedArchiveFormat::Gzip {
+            output_path: output_path.clone(),
+            executable: *executable,
+        },
+    }
+}
 
 #[tauri::command]
 pub(crate) fn read_managed_language_environment(
@@ -222,7 +344,17 @@ fn management_opaque(value: &str, maximum: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{management_identifier, management_opaque};
+    use super::{managed_recipe_entries, management_identifier, management_opaque};
+    use asterlyn_language_service::management::{
+        MANAGED_INSTALL_RECIPE_SCHEMA_VERSION, ManagedArchiveFormat, ManagedInstallRecipeSpec,
+        ManagedRecipeLicense, ManagedRecipeRegistry, ManagedServerId, ManagementAuthority,
+    };
+    use asterlyn_plugin_package::language_recipes::{
+        LanguageServerRecipe, LanguageServerRecipeArchiveFormat, LanguageServerRecipeLicense,
+        LanguageServerRecipeTarget, LanguageServerRecipes,
+    };
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeMap;
 
     #[test]
     fn management_identity_accepts_only_bounded_catalog_identifiers() {
@@ -236,5 +368,108 @@ mod tests {
         ));
         assert!(management_opaque("review-1", 128));
         assert!(!management_opaque("review/1", 128));
+    }
+
+    #[test]
+    fn plugin_recipe_adapter_recalculates_the_complete_native_digest() {
+        let notice = "fixture upstream notice\n";
+        let hash = |value: &[u8]| format!("sha256:{:x}", Sha256::digest(value));
+        let mut expected = ManagedInstallRecipeSpec {
+            schema_version: MANAGED_INSTALL_RECIPE_SCHEMA_VERSION,
+            server: ManagedServerId {
+                plugin_id: "dev.asterlyn.lsp".into(),
+                server_id: "rust-analyzer".into(),
+            },
+            version: "2026.11.6".into(),
+            target: "aarch64-apple-darwin".into(),
+            recipe_digest: hash(b"placeholder"),
+            archive_digest: hash(b"archive"),
+            content_digest: hash(b"content"),
+            source: "https://downloads.example.com/rust-analyzer.gz".into(),
+            allowed_redirect_origins: vec!["https://cdn.example.com".into()],
+            format: ManagedArchiveFormat::Gzip {
+                output_path: "bin/rust-analyzer".into(),
+                executable: true,
+            },
+            download_bytes: 1024,
+            expanded_bytes: 4096,
+            license: ManagedRecipeLicense {
+                expression: "MIT OR Apache-2.0".into(),
+                notice_url: "https://github.com/example/rust-analyzer/blob/v1/LICENSE".into(),
+                notice_digest: hash(notice.as_bytes()),
+            },
+        };
+        expected.recipe_digest = expected.calculated_digest().unwrap();
+        let recipes = LanguageServerRecipes {
+            schema_version: 1,
+            recipes: vec![LanguageServerRecipe {
+                server_id: "rust-analyzer".into(),
+                version: expected.version.clone(),
+                target: LanguageServerRecipeTarget::MacosArm64,
+                recipe_digest: expected.recipe_digest.clone(),
+                archive_digest: expected.archive_digest.clone(),
+                content_digest: expected.content_digest.clone(),
+                source: expected.source.clone(),
+                allowed_redirect_origins: expected.allowed_redirect_origins.clone(),
+                format: LanguageServerRecipeArchiveFormat::Gzip {
+                    output_path: "bin/rust-analyzer".into(),
+                    executable: true,
+                },
+                download_bytes: expected.download_bytes,
+                expanded_bytes: expected.expanded_bytes,
+                license: LanguageServerRecipeLicense {
+                    expression: expected.license.expression.clone(),
+                    notice_url: expected.license.notice_url.clone(),
+                    notice_digest: expected.license.notice_digest.clone(),
+                    notice_file: "notices/rust-analyzer-LICENSE".into(),
+                },
+            }],
+        };
+        let package_digest = hash(b"plugin-package");
+        let notices = BTreeMap::from([("notices/rust-analyzer-LICENSE".into(), notice.into())]);
+        let registry = ManagedRecipeRegistry::admit(
+            managed_recipe_entries(
+                "dev.asterlyn.lsp",
+                "0.4.0",
+                &package_digest,
+                &recipes,
+                &notices,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let authority = ManagementAuthority {
+            window_id: "main".into(),
+            activation: 1,
+            plugin_id: "dev.asterlyn.lsp".into(),
+            plugin_version: "0.4.0".into(),
+            package_digest,
+            enabled: true,
+            may_manage: true,
+        };
+        assert_eq!(
+            registry
+                .summaries(&authority, "aarch64-apple-darwin")
+                .unwrap()[0]
+                .reference
+                .recipe_digest,
+            expected.recipe_digest
+        );
+
+        let mut changed = recipes;
+        changed.recipes[0].download_bytes += 1;
+        assert!(
+            ManagedRecipeRegistry::admit(
+                managed_recipe_entries(
+                    "dev.asterlyn.lsp",
+                    "0.4.0",
+                    &authority.package_digest,
+                    &changed,
+                    &notices,
+                )
+                .unwrap(),
+            )
+            .is_err()
+        );
     }
 }
