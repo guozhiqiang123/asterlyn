@@ -202,3 +202,13 @@ task registry 新增按 plugin+window、plugin 或 window 撤销的宿主生命�
 插件安装、启停、回滚选择、修复、历史版本删除和卸载发布新安装快照时会重建完整注册表。替换在桌面状态的一把写锁内完成：更早 installation generation 不能覆盖较新目录；同 generation 且内容完全相同是 no-op，不会因无关 marketplace 事件取消正在进行的安装；真实换包/换配方则先撤销旧 review 和未完成 job，再一次性暴露新 registry。运行中的 transport 在已有取消边界停止，已发布不可变内容、current/rollback 和真实进程 use lease 不被这层删除。任何包复验、notice 查找或规范摘要失败都用空 registry 替换并记录有界诊断，不能继续使用陈旧配方。
 
 完整语言库 99 项、桌面库 185 项通过（另有 3 项 ignored），脚本 1,621 项、TypeScript、生产构建、相关 Clippy `-D warnings`、原生/目录协议漂移及 Windows GNU 的语言服务/插件包目标检查通过；Windows 交叉检查仍有 9 项既有 target-specific unused warnings。当前已发布 LSP 0.3.19 没有 `languageServerRecipes`，所以产品 registry 仍为空，不显示真实安装动作，也不会访问网络。下一批应在用户选定首个上游前先接宿主 review UI/终态反馈；真实 recipe、启动 profile 和 F3 能力验收仍需单独决定。
+
+## F2.16 宿主安装审查、精确拒绝与终态反馈
+
+提交 `0fd09e7` 为尚未确认的安装审查增加单项取消：renderer 只传插件 ID 和有界 review ID，宿主重新派生当前窗口、activation、插件版本与包摘要后，task registry 同时从自己的 pending map 和原生 coordinator 移除同一 review。不同窗口/插件身份得到 stale review，取消不会撤销同 authority 的其他 review/job，也不再依赖 5 分钟过期回收；专项测试确认错误 authority 不能取消、正确取消后 task registry 与 executor 都不能再确认同一 ID，并可立即准备新审查。
+
+提交 `a0d8299` 将底部推荐接到受信任 recipe 列表，但只在活动目录已选择 provider、当前插件启用且活动、原生 target 与 recipe 的 plugin/server/target 完全匹配时显示“安装”。目录元数据仍不能生成按钮；列表失败或目标漂移保持不可安装。点击后先由原生层准备 exact review，宿主确认框以纯文本展示版本、target、精确下载/展开字节数、HTTPS 来源、SPDX 表达式、许可页面、recipe/archive/content 三类摘要和包完整性覆盖的上游 notice 原文。标题、字段标签和按钮均由宿主中英文文案提供，插件不能注入 markup、动作布局或回调。
+
+用户拒绝、编辑上下文/插件代际在确认期间变化或窗口释放都会调用 F2.16 的精确 review 取消；只有显式确认仍与当前 candidate 一致时才交换单次工作句柄。确认后立即重读安装快照展示已有 operation 进度；取消按钮绑定当前 operation ID。终态单播继续经过 F2.13 的严格 DTO/快照一致性验证，再更新同一 installation facts owner，并用宿主通知呈现完成、取消或失败；迟到旧 revision 不回滚较新的本地事实，极快终态在 confirm 返回前到达时也按 operation ID 有界暂存后归属。
+
+语言库 100 项、Tauri 桌面库 185 项通过（另有 3 项 ignored），脚本 1,622 项、TypeScript、生产构建和相关 Clippy `-D warnings` 通过；Chromium 与 WebKit 实测覆盖配方出现、完整审查文本、拒绝即释放、确认后进度、运行中取消、终态通知、抑制和焦点恢复。生产构建主 bundle 为 499.29 kB（gzip 114.85 kB），安装组合仍为动态 chunk。已发布 LSP 0.3.19 仍没有真实 recipe，因此正式产品不会显示安装动作或访问网络；下一步仍需由用户选择首个上游、核实版本/分发许可并新增真实 recipe，不能把 UI 完成视为上游选型批准。
