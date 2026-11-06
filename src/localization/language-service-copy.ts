@@ -27,6 +27,26 @@ export interface ManagedLanguageStatusCopy {
   verificationRequired(server: string): string;
   recoveryAvailable(server: string): string;
   progressLabel(server: string): string;
+  installCompleted(server: string): string;
+  installCancelled(server: string): string;
+  installFailed(server: string): string;
+  review: {
+    title(server: string): string;
+    introduction: string;
+    version: string;
+    target: string;
+    downloadSize: string;
+    installedSize: string;
+    source: string;
+    license: string;
+    licensePage: string;
+    recipeDigest: string;
+    archiveDigest: string;
+    contentDigest: string;
+    notice: string;
+    confirm: string;
+    cancel: string;
+  };
   actions: Record<"open" | "install" | "cancel" | "verify" | "recover" | "suppress" | "dismiss", string>;
 }
 export const EN_US_LANGUAGE_SERVICE_COPY: LanguageServiceCopy = {
@@ -45,6 +65,17 @@ export const EN_US_LANGUAGE_SERVICE_COPY: LanguageServiceCopy = {
     verificationRequired: server => `${server} must be verified before use`,
     recoveryAvailable: server => `${server} has an installed version available for recovery`,
     progressLabel: server => `${server} installation progress`,
+    installCompleted: server => `${server} was installed`,
+    installCancelled: server => `${server} installation was cancelled`,
+    installFailed: server => `${server} installation failed`,
+    review: {
+      title: server => `Install ${server}?`,
+      introduction: "Review the exact host-verified package before downloading and installing it.",
+      version: "Version", target: "Device target", downloadSize: "Download", installedSize: "Installed size",
+      source: "Source", license: "License", licensePage: "License page", recipeDigest: "Recipe digest",
+      archiveDigest: "Archive digest", contentDigest: "Installed content digest", notice: "Upstream license notice",
+      confirm: "Install", cancel: "Cancel",
+    },
     actions: { open: "Manage", install: "Install", cancel: "Cancel", verify: "Verify", recover: "Review", suppress: "Don't show for this project", dismiss: "Later" },
   },
   coverage:{complete:"Analysis coverage confirmed",partial:"Results cover part of the project",unknown:"The provider has not confirmed analysis coverage"},incompleteEmpty:"No locations returned; analysis coverage is incomplete or unconfirmed.",
@@ -79,6 +110,17 @@ export const ZH_CN_LANGUAGE_SERVICE_COPY: LanguageServiceCopy = {
     verificationRequired: server => `${server} 使用前需要重新校验`,
     recoveryAvailable: server => `${server} 有可恢复的已安装版本`,
     progressLabel: server => `${server} 安装进度`,
+    installCompleted: server => `${server} 已安装`,
+    installCancelled: server => `已取消安装 ${server}`,
+    installFailed: server => `${server} 安装失败`,
+    review: {
+      title: server => `安装 ${server}？`,
+      introduction: "下载和安装前，请核对宿主已验证的软件包信息。",
+      version: "版本", target: "设备目标", downloadSize: "下载大小", installedSize: "安装后大小",
+      source: "来源", license: "许可证", licensePage: "许可证页面", recipeDigest: "安装方案摘要",
+      archiveDigest: "下载包摘要", contentDigest: "安装内容摘要", notice: "上游许可原文",
+      confirm: "安装", cancel: "取消",
+    },
     actions: { open: "管理", install: "安装", cancel: "取消", verify: "校验", recover: "查看", suppress: "本项目不再提示", dismiss: "稍后提醒" },
   },
   coverage:{complete:"已确认分析覆盖范围",partial:"结果仅覆盖部分项目",unknown:"提供者尚未确认分析覆盖范围"},incompleteEmpty:"本次未返回位置；分析范围尚不完整或未确认。",

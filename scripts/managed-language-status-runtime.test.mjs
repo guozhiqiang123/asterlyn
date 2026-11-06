@@ -47,4 +47,31 @@ test("selected server cannot expose install before a native recipe exists", () =
   assert.equal(projection.selection.kind, "selected");
   assert.equal(projection.presentation.state, "unavailable-recipe");
   assert.deepEqual(projection.presentation.actions, ["open", "suppress", "dismiss"]);
+
+  const digest = character => `sha256:${character.repeat(64)}`;
+  const recipes = {
+    protocolVersion: 1,
+    target: environment.target,
+    recipes: [{
+      reference: {
+        server: { pluginId: entry.id, serverId: "rust" },
+        target: environment.target,
+        recipeDigest: digest("a"),
+      },
+      version: "2026.11.6",
+      archiveDigest: digest("b"),
+      contentDigest: digest("c"),
+      downloadBytes: 1024,
+      expandedBytes: 4096,
+      source: "https://example.com/rust-analyzer.gz",
+      license: { expression: "MIT", noticeUrl: "https://example.com/LICENSE", noticeDigest: digest("d") },
+    }],
+  };
+  const admitted = projectManagedLanguageStatus(configuredSnapshot,
+    new LanguageCatalogIndex([{ pluginId: entry.id, catalog: configured }]), context, environment,
+    { kind: "available", snapshot: environment.installation }, "en-US", EN_US_LANGUAGE_SERVICE_COPY.management,
+    recipes);
+  assert.equal(admitted.presentation.state, "install-available");
+  assert.deepEqual(admitted.presentation.actions, ["install", "open", "suppress", "dismiss"]);
+  assert.equal(admitted.recipe, recipes.recipes[0]);
 });

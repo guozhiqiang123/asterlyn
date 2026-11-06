@@ -60,6 +60,38 @@ try {
       await page.evaluate(() => window.managedLanguageStatusFixture.resetRecommendations("/repo-b"));
       await page.waitForSelector('[data-managed-language-state="unconfigured"]');
 
+      await page.evaluate(() => window.managedLanguageStatusFixture.setConfigured(true));
+      await page.waitForSelector('[data-managed-language-state="install-available"]');
+      await host.getByRole("button", { name: "Install" }).click();
+      const review = page.getByRole("alertdialog", { name: "Install rust-analyzer?" });
+      await review.waitFor();
+      const reviewText = await review.innerText();
+      for (const evidence of [
+        "2026.11.6", "aarch64-apple-darwin", "1,024 B (1 KiB)",
+        "https://github.com/rust-lang/rust-analyzer/releases", "MIT OR Apache-2.0",
+        "Upstream license notice", "Copyright rust-analyzer contributors",
+        "sha256:aaaaaaaa", "sha256:bbbbbbbb", "sha256:cccccccc",
+      ]) assert.ok(reviewText.includes(evidence), `${name}: review must expose ${evidence}`);
+      await review.getByRole("button", { name: "Cancel" }).click();
+      await page.waitForSelector('[data-managed-language-state="install-available"]');
+      assert.equal((await page.evaluate(() => window.managedLanguageStatusFixture.snapshot())).cancelledReviews.length, 1,
+        `${name}: declining the review must release it immediately`);
+
+      await host.getByRole("button", { name: "Install" }).click();
+      await page.getByRole("alertdialog", { name: "Install rust-analyzer?" }).getByRole("button", { name: "Install" }).click();
+      await page.waitForSelector('[data-managed-language-state="installing"]');
+      assert.match(await host.innerText(), /Installing rust-analyzer · 12%/u);
+      await host.getByRole("button", { name: "Cancel" }).click();
+      await page.waitForSelector('[data-managed-language-state="install-available"]');
+      snapshot = await page.evaluate(() => window.managedLanguageStatusFixture.snapshot());
+      assert.equal(snapshot.operationCount, 1);
+      assert.deepEqual(snapshot.notifications.at(-1), {
+        kind: "info", message: "rust-analyzer installation was cancelled",
+      });
+
+      await page.evaluate(() => window.managedLanguageStatusFixture.setConfigured(false));
+      await page.waitForSelector('[data-managed-language-state="unconfigured"]');
+
       await page.evaluate(() => window.managedLanguageStatusFixture.setEnabled(false));
       assert.equal(await page.locator("#managed-language-status-host").innerHTML(), "", `${name}: disabled plugin must not leave a stale recommendation`);
       await page.evaluate(() => window.managedLanguageStatusFixture.setEnabled(true));
