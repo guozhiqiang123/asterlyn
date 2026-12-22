@@ -122,6 +122,7 @@ export interface PushPreview {
 }
 
 export type PushMode = "ordinary" | "forceWithLease";
+export type FetchTagMode = "none" | "follow" | "all";
 export type PushTagMode = "none" | "all" | "currentBranch";
 
 export interface PushTagSummary {

@@ -424,20 +424,20 @@ test("operation ownership rejects completions after repository replacement", asy
   assert.equal(controller.state.operation, null);
 });
 
-test("background branch refresh excludes tags while manual Fetch includes them", async () => {
+test("foreground refresh follows tags, manual Fetch includes all and Update can exclude tags", async () => {
   const firstFetch = deferred();
   const secondFetch = deferred();
   let calls = 0;
   const tagModes = [];
   const controller = new RemotePushController(createGateway({
-    fetchRemote(_root, _remote, includeTags) {
-      tagModes.push(includeTags);
+    fetchRemote(_root, _remote, tagMode) {
+      tagModes.push(tagMode);
       return ++calls === 1 ? firstFetch.promise : secondFetch.promise;
     },
   }));
   controller.installSnapshot(snapshot());
 
-  const automatic = controller.runOperation("fetch", true, false);
+  const automatic = controller.runOperation("fetch", true);
   assert.equal(controller.state.operation?.background, true);
   firstFetch.resolve(snapshot());
   assert.equal((await automatic).status, "success");
@@ -447,7 +447,8 @@ test("background branch refresh excludes tags while manual Fetch includes them",
   assert.equal(controller.state.operation?.background, false);
   secondFetch.resolve(snapshot());
   assert.equal((await manual).status, "success");
-  assert.deepEqual(tagModes, [false, true]);
+  assert.equal((await controller.runOperation("fetch", false, "none")).status, "success");
+  assert.deepEqual(tagModes, ["follow", "all", "none"]);
   controller.dispose();
 });
 

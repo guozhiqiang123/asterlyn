@@ -18,6 +18,7 @@ import type { PluginWorkspaceIdentity, PluginWorkspaceInvalidation } from "./plu
 
 const FOCUS_RECOVERY_AFTER_MS = 30_000;
 const FOCUS_RECOVERY_COOLDOWN_MS = 30_000;
+const FOREGROUND_FETCH_INTERVAL_MS = 60_000;
 const MAX_BUFFERED_ACTIVATION_EVENTS = 64;
 const BROAD_RECOVERY_WINDOW_MS = 30_000;
 const MAX_BROAD_RECOVERIES_PER_WINDOW = 3;
@@ -59,6 +60,7 @@ export interface WorkspaceWatchEditorPort {
 }
 
 export interface WorkspaceFocusPort {
+  isFocused(): boolean;
   subscribe(onBlur: () => void, onFocus: () => void): () => void;
 }
 
@@ -105,6 +107,9 @@ export class WorkspaceWatchCoordinator {
   private lastAcceptedAt = 0;
   private lastFocusRecoveryAt: number | null = null;
   private blurredAt: number | null = null;
+  private readonly focus: WorkspaceFocusPort | null;
+  private foregroundTimer: ScheduledTask | null = null;
+  private pollingRemote = false;
   private readonly releaseFocusSubscription: () => void;
   private readonly now: () => number;
   private readonly scheduler: RuntimeScheduler;
@@ -129,9 +134,14 @@ export class WorkspaceWatchCoordinator {
     this.releaseEditorSubscription = editor.subscribe((change) => {
       if (change.tabsChanged) this.activate();
     });
+    this.focus = focus;
     this.releaseFocusSubscription = focus?.subscribe(() => {
       this.blurredAt = this.now();
-    }, () => this.recoverAfterFocus()) ?? (() => undefined);
+      this.cancelForegroundFetch();
+    }, () => {
+      this.recoverAfterFocus();
+      this.scheduleForegroundFetch();
+    }) ?? (() => undefined);
   }
 
   get health(): WorkspaceWatchHealth {
@@ -150,7 +160,11 @@ export class WorkspaceWatchCoordinator {
   activate(): void {
     const identity = this.session.workspace.identity();
     if (!identity || this.disposed) return;
+    if (identity.root !== this.identity?.root || identity.generation !== this.identity.generation) {
+      this.cancelForegroundFetch();
+    }
     this.identity = identity;
+    this.scheduleForegroundFetch();
     const sequence = ++this.activationSequence;
     this.activationQueue = this.activationQueue.catch(() => undefined).then(async () => {
       if (!this.current(sequence, identity)) return;
@@ -231,6 +245,7 @@ export class WorkspaceWatchCoordinator {
       this.recoveryTimer = null;
     }
     this.pending = null;
+    this.cancelForegroundFetch();
     this.releaseFocusSubscription();
     this.releaseSubscription?.();
     this.releaseSubscription = null;
@@ -460,6 +475,33 @@ export class WorkspaceWatchCoordinator {
         0,
       );
     }
+  }
+
+  private cancelForegroundFetch(): void {
+    if (this.foregroundTimer !== null) this.scheduler.cancel(this.foregroundTimer);
+    this.foregroundTimer = null;
+  }
+
+  private scheduleForegroundFetch(): void {
+    const identity = this.identity;
+    if (this.disposed || !identity || !this.bridge.native || this.pollingRemote ||
+        this.foregroundTimer !== null || !this.focus?.isFocused() ||
+        !this.session.workspace.matches(identity) || !this.session.repository.state.snapshot) return;
+    this.foregroundTimer = this.scheduler.schedule(async () => {
+      this.foregroundTimer = null;
+      if (this.disposed || !this.focus?.isFocused() || !this.session.workspace.matches(identity)) return;
+      this.pollingRemote = true;
+      try {
+        await this.actions.refreshRemoteAfterFocus();
+      } catch (error) {
+        if (!this.disposed && this.session.workspace.matches(identity)) {
+          this.actions.reportWarning(this.messages().externalReconcileFailed(errorMessage(error)));
+        }
+      } finally {
+        this.pollingRemote = false;
+        this.scheduleForegroundFetch();
+      }
+    }, FOREGROUND_FETCH_INTERVAL_MS);
   }
 
   private recoverAfterFocus(): void {

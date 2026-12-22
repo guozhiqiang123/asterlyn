@@ -3,6 +3,7 @@ import type {
   CommitSummary,
   HistoryPage,
   HistoryQuery,
+  RepositorySnapshot,
   TagMutationRequest,
 } from "../../models.ts";
 import {
@@ -15,10 +16,13 @@ import {
   type RefHistoryState,
 } from "./ref-history.ts";
 import {
+  defaultHistoryQuery,
   historyQueryKey,
+  isSnapshotHistoryQuery,
   normalizeHistoryQuery,
 } from "../../history-query.ts";
-import { commitKey } from "./history-identity.ts";
+import { commitKey, sameCommitSummaries, sameStrings } from "./history-identity.ts";
+import { historyReferencesVersion } from "./history-reference-version.ts";
 import {
   appendHistoryPage,
   matchesHistoryPageRequest,
@@ -149,7 +153,7 @@ export class GitHistoryDetailsController {
     this.detailsCache = new RecentValueCache(
       options.detailsCacheLimit ?? COMMIT_DETAILS_CACHE_LIMIT,
     );
-    const query = normalizeHistoryQuery(emptyQuery());
+    const query = defaultHistoryQuery();
     this.value = {
       history: emptyRefHistory(),
       query,
@@ -182,7 +186,7 @@ export class GitHistoryDetailsController {
     return () => this.listeners.delete(listener);
   }
 
-  clear(query: HistoryQuery = emptyQuery()): void {
+  clear(query: HistoryQuery = defaultHistoryQuery()): void {
     const selectionChanged = this.value.selectedCommit !== null;
     this.invalidateRequests();
     this.referencesVersion = "";
@@ -200,6 +204,23 @@ export class GitHistoryDetailsController {
       selectionChanged,
       detailsChanged: true,
     });
+  }
+
+  reconcileHistory(snapshot: RepositorySnapshot, query: HistoryQuery, preferTip: boolean): void {
+    const current = this.value;
+    const version = historyReferencesVersion(snapshot.branches);
+    const fromSnapshot = isSnapshotHistoryQuery(query);
+    // The repository snapshot only carries the first page. Git must resolve decorations
+    // for the entire loaded query, including peeled annotated tags and other Git roots.
+    if (!preferTip && current.history.root === snapshot.root && current.history.status === "ready" &&
+        historyQueryKey(current.query) === historyQueryKey(query) &&
+        (!fromSnapshot || current.nextOffset > this.pageSize || current.loadingMore || current.refreshing)) {
+      void this.refreshLoaded(version);
+    } else if (fromSnapshot) {
+      this.installSnapshot(snapshot.root, snapshot.commits, query, preferTip, version);
+    } else {
+      this.loadQuery(snapshot.root, query);
+    }
   }
 
   installSnapshot(
@@ -443,14 +464,13 @@ export class GitHistoryDetailsController {
     }
   }
 
-  async refreshLoaded(): Promise<void> {
+  async refreshLoaded(referencesVersion?: string): Promise<void> {
     const current = this.value;
     const root = current.history.root;
     if (
       !root ||
       current.history.status !== "ready" ||
-      current.loadingMore ||
-      current.refreshing
+      (referencesVersion === undefined && (current.loadingMore || current.refreshing))
     ) {
       return;
     }
@@ -459,12 +479,12 @@ export class GitHistoryDetailsController {
     const generation = current.history.generation;
     const sequence = ++this.pageSequence;
     const limit = Math.min(
-      Math.max(this.pageSize, current.nextOffset),
+      Math.max(this.pageSize, current.nextOffset + (current.loadingMore ? this.pageSize : 0)),
       this.rowLimit,
     );
-    const previousSelection = current.selectedCommit;
     this.value = {
       ...current,
+      loadingMore: false,
       refreshing: true,
       pagingError: null,
       pagingRetry: null,
@@ -479,6 +499,7 @@ export class GitHistoryDetailsController {
         throw new Error("Refreshed history did not begin at the requested offset.");
       }
       const window = replaceHistoryPage(page, this.rowLimit);
+      const previousSelection = this.value.selectedCommit;
       const selectedCommit =
         previousSelection &&
         window.commits.some((commit) => commitKey(commit) === previousSelection)
@@ -491,7 +512,9 @@ export class GitHistoryDetailsController {
         this.value.history.commits,
         window.commits,
       );
-      if (selectionChanged) this.detailsSequence += 1;
+      const refsChanged = referencesVersion !== undefined && this.referencesVersion !== referencesVersion;
+      if (referencesVersion !== undefined) this.referencesVersion = referencesVersion;
+      if (selectionChanged || refsChanged) this.detailsSequence += 1;
       this.value = {
         ...this.value,
         history: { ...this.value.history, commits: window.commits },
@@ -499,14 +522,14 @@ export class GitHistoryDetailsController {
         hasMore: window.hasMore,
         refreshing: false,
         selectedCommit,
-        ...(selectionChanged ? emptyDetails() : {}),
+        ...(selectionChanged || refsChanged ? emptyDetails() : {}),
       };
       this.emit({
         reason: "refresh-complete",
         historyChanged,
         statusChanged: true,
         selectionChanged,
-        detailsChanged: selectionChanged,
+        detailsChanged: selectionChanged || refsChanged,
       });
     } catch (error) {
       if (!this.pageRequestMatches(sequence, generation, root, queryKey)) return;
@@ -716,27 +739,6 @@ export class GitHistoryDetailsController {
   }
 }
 
-function sameCommitSummaries(
-  left: readonly CommitSummary[],
-  right: readonly CommitSummary[],
-): boolean {
-  return left.length === right.length && left.every((commit, index) => {
-    const candidate = right[index];
-    if (!candidate) return false;
-    return commit.repositoryId === candidate.repositoryId &&
-      commit.oid === candidate.oid && commit.shortOid === candidate.shortOid &&
-      commit.authorName === candidate.authorName && commit.authorEmail === candidate.authorEmail &&
-      commit.authoredAt === candidate.authoredAt && commit.subject === candidate.subject &&
-      Boolean(commit.outgoing) === Boolean(candidate.outgoing) &&
-      sameStrings(commit.parents, candidate.parents) &&
-      sameStrings(commit.decorations, candidate.decorations);
-  });
-}
-
-function sameStrings(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((value, index) => value === right[index]);
-}
-
 function emptyPaging(): Pick<
   GitHistoryDetailsState,
   | "hasMore"
@@ -767,21 +769,6 @@ function emptyDetails(): Pick<
     detailsLoading: false,
     detailsError: null,
     selectedFile: null,
-  };
-}
-
-function emptyQuery(): HistoryQuery {
-  return {
-    repositoryIds: [],
-    refs: [],
-    startCommit: null,
-    authorEmails: [],
-    currentAuthor: false,
-    sinceEpoch: null,
-    paths: [],
-    firstParent: false,
-    excludeMerges: false,
-    order: "topological",
   };
 }
 

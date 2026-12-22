@@ -148,7 +148,13 @@ Remote work follows the same reconciliation rule but uses a repository-scoped ca
 The Remote definition form's **Fetch remote** option has one narrow effect: after an Add or Edit mutation succeeds, it requests one immediate Fetch for that saved remote. It does not persist a mode, alter the later Update Current Project strategy, or disable Update's required Fetch/Pull behavior.
 
 Returning a native project window from the background performs one controlled Fetch for the selected
-remote. A short blur/focus cycle does not force a filesystem or Git reconstruction; after at least
+remote. While the window remains visible and focused, Asterlyn checks the same remote every
+60 seconds. Losing focus cancels the timer. A completed check schedules the next one.
+Automatic Fetch uses Git's tag following so tags published on reachable commits appear even if
+the branch tip is unchanged. It honors the remote's tagOpt setting and never forces or prunes tags.
+If an explicit --tags configuration causes a tag conflict, the automatic check retries just the branches.
+Update keeps its branch-only fetch and explicit Fetch retains its atomic all-tags policy.
+A short blur/focus cycle does not force a filesystem or Git reconstruction. After at least
 30 seconds away, and only when local state is stale and outside the recovery cooldown, one bounded
 local pass reconciles catalog, documents, repository capability, working tree, and operation state
 before Fetch. An accepted Fetch result owns HEAD/refs/History reconciliation; a local metadata read

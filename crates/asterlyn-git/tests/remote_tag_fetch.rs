@@ -2,13 +2,108 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use asterlyn_git::{CancellationToken, GitRepository};
+use asterlyn_git::{CancellationToken, FetchTagMode, GitRepository};
 
 struct RemoteFixture {
     _directory: tempfile::TempDir,
     remote: PathBuf,
     local: PathBuf,
     peer: PathBuf,
+}
+
+#[test]
+fn foreground_fetch_follows_new_tags_on_existing_commits_without_moving_local_tags() {
+    let fixture = remote_fixture();
+    let base = git_stdout(&fixture.local, &["rev-parse", "HEAD"]);
+    git(&fixture.local, &["tag", "collision"]);
+    git(&fixture.local, &["tag", "local-only"]);
+    git(&fixture.peer, &["tag", "ai/v1"]);
+    git(&fixture.peer, &["tag", "-a", "ai/v2", "-m", "Release"]);
+    git(&fixture.peer, &["push", "origin", "--tags"]);
+    fs::write(fixture.local.join("base.txt"), "dirty\n").unwrap();
+    let repository = GitRepository::open(&fixture.local).unwrap();
+    let follow = || {
+        repository
+            .fetch_remote_with_tags("origin", FetchTagMode::Follow, &CancellationToken::new())
+            .unwrap()
+    };
+    repository
+        .fetch_remote_branches("origin", &CancellationToken::new())
+        .unwrap();
+    assert_eq!(git_stdout(&fixture.local, &["tag", "--list", "ai/*"]), "");
+    follow();
+    let history = repository.tracked_snapshot(10).unwrap();
+    for name in ["ai/v1", "ai/v2"] {
+        assert_eq!(
+            git_stdout(
+                &fixture.local,
+                &["rev-parse", &format!("refs/tags/{name}^{{commit}}")]
+            ),
+            base
+        );
+        assert!(
+            history.commits[0]
+                .decorations
+                .contains(&format!("tag: {name}"))
+        );
+    }
+    let new_tip = commit_file(&fixture.peer, "peer.txt", "new\n", "Peer change");
+    publish(&fixture.peer, "collision");
+    publish(&fixture.peer, "new-tip");
+    follow();
+    assert_eq!(
+        git_stdout(&fixture.local, &["rev-parse", "origin/main"]),
+        new_tip
+    );
+    assert_eq!(
+        git_stdout(&fixture.local, &["rev-parse", "refs/tags/new-tip"]),
+        new_tip
+    );
+    for reference in ["HEAD", "refs/tags/collision", "refs/tags/local-only"] {
+        assert_eq!(git_stdout(&fixture.local, &["rev-parse", reference]), base);
+    }
+    assert_eq!(
+        fs::read_to_string(fixture.local.join("base.txt")).unwrap(),
+        "dirty\n"
+    );
+}
+
+#[test]
+fn automatic_tag_following_respects_opt_out_and_falls_back_on_forced_tag_conflicts() {
+    let fixture = remote_fixture();
+    let original = git_stdout(&fixture.local, &["rev-parse", "HEAD"]);
+    git(&fixture.local, &["tag", "collision"]);
+    git(
+        &fixture.local,
+        &["config", "remote.origin.tagOpt", "--no-tags"],
+    );
+    publish(&fixture.peer, "skipped");
+    let repository = GitRepository::open(&fixture.local).unwrap();
+    let follow = || {
+        repository
+            .fetch_remote_with_tags("origin", FetchTagMode::Follow, &CancellationToken::new())
+            .unwrap()
+    };
+    follow();
+    assert_eq!(
+        git_stdout(&fixture.local, &["tag", "--list", "skipped"]),
+        ""
+    );
+    git(
+        &fixture.local,
+        &["config", "remote.origin.tagOpt", "--tags"],
+    );
+    let new_tip = commit_file(&fixture.peer, "next.txt", "next\n", "Next");
+    publish(&fixture.peer, "collision");
+    follow();
+    assert_eq!(
+        git_stdout(&fixture.local, &["rev-parse", "origin/main"]),
+        new_tip
+    );
+    assert_eq!(
+        git_stdout(&fixture.local, &["rev-parse", "refs/tags/collision"]),
+        original
+    );
 }
 
 #[test]

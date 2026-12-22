@@ -52,7 +52,7 @@ import type {
   ProjectFileList, ProjectWindowMatch,
   ProjectWindowOpenResult, OpenedProject,
   PushPreview, PushMode,
-  PushTagMode, RemoteAuthenticationStatus,
+  FetchTagMode, PushTagMode, RemoteAuthenticationStatus,
   RemoteMutationPlan, RemoteMutationRequest,
   ReplacementApplyResult, ReplacementRecoverySummary,
   RepositoryMutationOutcome, RepositorySliceProject,
@@ -1485,7 +1485,7 @@ const demoBridge: DesktopBridge = {
 
   async fetchRemote(
     repositoryRoot: string,
-    remote: string, _includeTags: boolean,
+    remote: string, tagMode: FetchTagMode,
     operationId: string,
   ): Promise<RepositoryMutationOutcome> {
     if (!isTauri) {
@@ -1502,7 +1502,7 @@ const demoBridge: DesktopBridge = {
     return invoke<RepositoryMutationOutcome>("fetch_remote", {
       repositoryRoot,
       remote,
-      includeTags: _includeTags,
+      tagMode,
       operationId,
     });
   },

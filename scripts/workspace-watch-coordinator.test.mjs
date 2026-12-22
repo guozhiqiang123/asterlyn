@@ -260,6 +260,51 @@ test("a superseding plan update keeps the installed watch until its replacement 
   coordinator.dispose();
 });
 
+test("an active Git window checks the remote without overlapping, polling in the background or leaking timers", async () => {
+  const session = activeSession();
+  const focus = fakeFocusPort();
+  const scheduled = new Set();
+  const scheduler = {
+    schedule(task, delay) {
+      assert.equal(delay, 60_000);
+      scheduled.add(task);
+      return task;
+    },
+    cancel(task) { scheduled.delete(task); },
+  };
+  const fetch = deferred();
+  let calls = 0;
+  const coordinator = new WorkspaceWatchCoordinator(
+    fakeWatchBridge(), session, { async refresh() {} }, editorFixture(), {
+      reconcileRepository() { return true; },
+      async refreshRemoteAfterFocus() { calls++; await fetch.promise; return true; },
+      reportWarning(message) { assert.fail(message); },
+    }, scheduler, focus,
+  );
+  coordinator.activate();
+  coordinator.activate();
+  await settle();
+  assert.equal(scheduled.size, 1);
+  const [tick] = scheduled;
+  scheduled.delete(tick);
+  const finished = tick();
+  assert.equal(calls, 1);
+  coordinator.activate();
+  assert.equal(scheduled.size, 0);
+  fetch.resolve();
+  await finished;
+  assert.equal(scheduled.size, 1);
+  focus.blur();
+  assert.equal(scheduled.size, 0);
+  focus.focus();
+  await settle();
+  assert.equal(calls, 2);
+  assert.equal(scheduled.size, 1);
+  coordinator.dispose();
+  assert.equal(scheduled.size, 0);
+  session.dispose();
+});
+
 test("returning from the background reconciles local state before one remote refresh", async () => {
   let now = 10_000;
   const reads = { project: 0, catalog: 0, documents: 0, remote: 0 };
@@ -541,7 +586,9 @@ function createCoordinator(bridge, session, files, editor, actions, focus = null
 function fakeFocusPort() {
   let onBlur = null;
   let onFocus = null;
+  let focused = true;
   return {
+    isFocused() { return focused; },
     subscribe(nextBlur, nextFocus) {
       onBlur = nextBlur;
       onFocus = nextFocus;
@@ -550,8 +597,8 @@ function fakeFocusPort() {
         onFocus = null;
       };
     },
-    blur() { onBlur?.(); },
-    focus() { onFocus?.(); },
+    blur() { focused = false; onBlur?.(); },
+    focus() { focused = true; onFocus?.(); },
   };
 }
 

@@ -140,11 +140,11 @@ export const tauriGitOperationBridge: GitOperationBridge = {
       remote,
       sshUrl,
     }),
-  fetchRemote: (repositoryRoot, remote, includeTags, operationId) =>
+  fetchRemote: (repositoryRoot, remote, tagMode, operationId) =>
     invokeDesktopCommand<RepositoryMutationOutcome>("fetch_remote", {
       repositoryRoot,
       remote,
-      includeTags,
+      tagMode,
       operationId,
     }),
   pullCurrent: (repositoryRoot, operationId) =>

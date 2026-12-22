@@ -44,6 +44,13 @@ accepted remote result is the authoritative HEAD/refs/History reconciliation. On
 result was accepted does recovery perform the local HEAD/refs/History fallback. This preserves fast
 local file discovery while preventing the old double History refresh.
 
+The history comparison includes tag names and target object IDs scoped to each Git root.
+The repository snapshot contains only the first 150 commits. On a tag change, a paged or
+filtered view rereads its loaded range with the active Git query, preserving the selected
+commit when it still exists. This also resolves annotated tags on older commits. Identical
+tag sets and identical commits leave the view mounted. A focused window checks its selected
+remote every 60 seconds and on return from the background.
+
 **Amendment, 2026-09-30.** A tracked-first revalidation keeps the last accepted untracked rows in
 the pending working-tree projection until the matching supplement completes. Pending remains the
 canonical safety state, so Git mutations still fail closed; presentation places its compact progress

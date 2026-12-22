@@ -82,6 +82,62 @@ test("paging preserves selection and refresh drops details only when selection d
   assert.equal(controller.state.selectedFile, null);
 });
 
+test("a tag on a paged commit refreshes the loaded window and selected details without jumping to the tip", async () => {
+  const query = defaultHistoryQuery();
+  const commits = ["a", "b", "c", "d"].map(commit);
+  const snapshot = { root: "/workspace", commits: commits.slice(0, 2), branches: [] };
+  const tag = { kind: "tag", fullName: "refs/tags/release", repositoryId: ".", oid: "tag-object" };
+  const tagged = commits.map((item) => item.oid === "d" ? { ...item, decorations: ["tag: release"] } : item);
+  const gateway = gatewayWithHistory([Promise.resolve(page(commits.slice(2), 2, false))]);
+  const controller = createController(gateway);
+  controller.reconcileHistory(snapshot, query, false);
+  await controller.loadOlder();
+  controller.selectCommit(snapshot.root, commitKey(commits[3]), true);
+  await settle();
+  const changes = [];
+  controller.subscribe((change) => changes.push(change));
+  gateway.readHistoryPage = async (root, current, offset, limit) => {
+    assert.equal(root, snapshot.root);
+    assert.deepEqual(current, query);
+    assert.deepEqual([offset, limit], [0, 4]);
+    return page(tagged, 0, false);
+  };
+  controller.reconcileHistory({ ...snapshot, branches: [tag] }, query, false);
+  await settle();
+  assert.equal(controller.state.selectedCommit, commitKey(commits[3]));
+  assert.deepEqual(controller.state.history.commits, tagged);
+  assert.equal(controller.state.nextOffset, 4);
+  assert.ok(changes.some((change) => change.reason === "refresh-complete" && change.detailsChanged && change.historyChanged));
+  controller.dispose();
+});
+
+test("filtered tag refresh ignores superseded responses and preserves a selection made during the read", async () => {
+  const query = { ...defaultHistoryQuery(), refs: [{ repositoryId: ".", fullName: "refs/heads/main" }] };
+  const older = deferred();
+  const newer = deferred();
+  const commits = [commit("a"), commit("b")];
+  const gateway = gatewayWithHistory([Promise.resolve(page(commits, 0, false)), older.promise, newer.promise]);
+  const controller = createController(gateway);
+  controller.loadQuery("/workspace", query);
+  await settle();
+  const reconcile = (name) => controller.reconcileHistory({
+    root: "/workspace", commits: [commit("other")],
+    branches: [{ kind: "tag", repositoryId: ".", fullName: "refs/tags/" + name, oid: "b" }],
+  }, query, false);
+  reconcile("old");
+  reconcile("fresh");
+  controller.selectCommit("/workspace", commitKey(commits[1]), false);
+  newer.resolve(page([commits[0], { ...commits[1], decorations: ["tag: fresh"] }], 0, false));
+  await settle();
+  older.resolve(page(commits, 0, false));
+  await settle();
+  assert.equal(controller.state.selectedCommit, commitKey(commits[1]));
+  assert.deepEqual(controller.state.history.commits[1].decorations, ["tag: fresh"]);
+  assert.equal(controller.state.history.source.kind, "query");
+  assert.equal(controller.state.refreshing, false);
+  controller.dispose();
+});
+
 test("an identical snapshot is a silent semantic no-op", () => {
   const controller = createController(gatewayWithHistory([]));
   const commits = [commit("a"), commit("b")];

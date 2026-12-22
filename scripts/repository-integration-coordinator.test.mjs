@@ -109,6 +109,29 @@ test("metadata-only reconciliation preserves newer working state in canonical an
   fixture.dispose();
 });
 
+test("tag changes outside the first history page reach history on watch and foreground fetch", () => {
+  const fixture = integrationFixture();
+  const tagged = snapshot("/repo");
+  const tag = { kind: "tag", repositoryId: ".", fullName: "refs/tags/release", oid: "b".repeat(40) };
+  tagged.branches = [tag];
+  const invalidatedSlices = ["head", "refs", "history"];
+  fixture.coordinator.acceptRemoteOutcome({ snapshot: tagged, invalidatedSlices }, false, false);
+  assert.deepEqual(fixture.records.refreshedHistory, [{ root: "/repo", preferTip: false }]);
+  const watch = (branches) => fixture.coordinator.reconcileWatchedRepository(
+    { root: "/repo", repository: { ...tagged, branches } },
+    readLease(fixture, invalidatedSlices), "watcher",
+  );
+  const branch = { ...tag, kind: "local", fullName: "refs/heads/main" };
+  watch([branch, tag]);
+  assert.equal(fixture.records.refreshedHistory.length, 1);
+  watch([branch, { ...tag, oid: "c".repeat(40) }]);
+  watch([branch, { ...tag, repositoryId: "module", oid: "c".repeat(40) }]);
+  watch([branch]);
+  assert.equal(fixture.records.refreshedHistory.length, 4);
+  assert.equal(fixture.records.changes.length, 0);
+  fixture.dispose();
+});
+
 test("semantic no-op watcher reads commit canonical truth without rebuilding projections", () => {
   const fixture = integrationFixture();
   const current = structuredClone(fixture.session.repository.state.snapshot);

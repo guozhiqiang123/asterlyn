@@ -470,7 +470,9 @@ function changedProjectionSlices(
           [next.repositoryRoots, next.branches, next.remotes],
         );
       case "history":
-        return !sameProjection(previous.commits, next.commits);
+        // The selected commit can be older than the snapshot or in a filtered query.
+        return !sameProjection(previous.commits, next.commits) ||
+          !sameProjection(tagReferences(previous), tagReferences(next));
       case "operation":
         return !sameProjection(previous.operation, next.operation);
       case "workspaceCatalog":
@@ -478,6 +480,13 @@ function changedProjectionSlices(
         return true;
     }
   });
+}
+
+function tagReferences(snapshot: RepositorySnapshot): string[] {
+  return snapshot.branches
+    .filter((branch) => branch.kind === "tag")
+    .map((tag) => JSON.stringify([tag.repositoryId, tag.fullName, tag.oid]))
+    .sort();
 }
 
 function workingTreeProjectionChanged(

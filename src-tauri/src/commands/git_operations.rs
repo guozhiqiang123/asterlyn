@@ -602,7 +602,7 @@ pub(crate) async fn execute_head_commit_mutation(
 pub(crate) async fn fetch_remote(
     repository_root: String,
     remote: String,
-    include_tags: bool,
+    tag_mode: FetchTagMode,
     operation_id: String,
     git_operations: State<'_, GitOperationCoordinator>,
     window: tauri::WebviewWindow,
@@ -612,10 +612,10 @@ pub(crate) async fn fetch_remote(
         .require_git(window.label(), &repository_root)?
         .to_string_lossy()
         .into_owned();
-    let operation = if include_tags {
-        "fetch with tags"
-    } else {
-        "fetch branches"
+    let operation = match tag_mode {
+        FetchTagMode::All => "fetch with tags",
+        FetchTagMode::Follow => "fetch with auto-follow tags",
+        FetchTagMode::None => "fetch branches",
     };
     git_operations
         .run_remote(
@@ -624,11 +624,7 @@ pub(crate) async fn fetch_remote(
             operation,
             COMMIT_LIMIT,
             move |repository, cancellation| {
-                if include_tags {
-                    repository.fetch_remote(&remote, cancellation)
-                } else {
-                    repository.fetch_remote_branches(&remote, cancellation)
-                }
+                repository.fetch_remote_with_tags(&remote, tag_mode, cancellation)
             },
         )
         .await

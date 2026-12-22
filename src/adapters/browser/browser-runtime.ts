@@ -11,6 +11,7 @@ export const browserRuntimeScheduler: RuntimeScheduler = {
 };
 
 export const browserWindowFocusPort: WorkspaceFocusPort = {
+  isFocused: () => document.visibilityState === "visible" && document.hasFocus(),
   subscribe(onBlur, onFocus) {
     window.addEventListener("blur", onBlur);
     window.addEventListener("focus", onFocus);

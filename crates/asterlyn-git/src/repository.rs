@@ -42,6 +42,7 @@ mod history_query;
 mod multi_root_changes;
 mod multi_root_remote;
 mod remote_branch_sync;
+mod remote_fetch;
 pub use remote_branch_sync::BranchPushTarget;
 mod stash_creation;
 mod worktree;
@@ -4033,53 +4034,6 @@ impl GitRepository {
                 blockers: Vec::new(),
             });
         }
-        Ok(())
-    }
-
-    pub fn fetch_remote(
-        &self,
-        remote: &str,
-        cancellation: &CancellationToken,
-    ) -> Result<(), GitError> {
-        self.fetch_remote_with_tags(remote, true, cancellation)
-    }
-
-    pub fn fetch_remote_branches(
-        &self,
-        remote: &str,
-        cancellation: &CancellationToken,
-    ) -> Result<(), GitError> {
-        self.fetch_remote_with_tags(remote, false, cancellation)
-    }
-
-    fn fetch_remote_with_tags(
-        &self,
-        remote: &str,
-        include_tags: bool,
-        cancellation: &CancellationToken,
-    ) -> Result<(), GitError> {
-        self.ensure_no_repository_operation("fetch")?;
-        let remote = self.validated_remote(remote, false)?;
-        let refspec = canonical_fetch_refspec(&remote.name);
-        let tag_mode = if include_tags { "--tags" } else { "--no-tags" };
-        self.run_remote_operation(
-            "fetch",
-            &remote.name,
-            vec![
-                OsString::from("fetch"),
-                OsString::from("--atomic"),
-                OsString::from("--no-prune"),
-                OsString::from("--no-prune-tags"),
-                OsString::from(tag_mode),
-                OsString::from("--no-recurse-submodules"),
-                OsString::from("--"),
-                OsString::from(&remote.name),
-                OsString::from(refspec),
-            ],
-            cancellation,
-            true,
-            false,
-        )?;
         Ok(())
     }
 

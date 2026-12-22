@@ -1,4 +1,4 @@
-import type { CommitDetails, CommitFileChange, PushMode, PushTagMode, RepositorySnapshot } from "../../models.ts";
+import type { CommitDetails, CommitFileChange, FetchTagMode, PushMode, PushTagMode, RepositorySnapshot } from "../../models.ts";
 import { preferredRemote, remotePolicy } from "../../remote-policy.ts";
 import { preferredPushRepository, repositoryRemotes } from "./git-root-scope.ts";
 import { filesForPushReview, isPushPreviewActionable } from "./push-review.ts";
@@ -528,7 +528,7 @@ export class RemotePushController {
   async runOperation(
     kind: "fetch" | "pull" | "push",
     background = false,
-    includeFetchTags = true,
+    fetchTagMode: FetchTagMode = background ? "follow" : "all",
   ): Promise<RemoteOperationResult> {
     const snapshot = this.snapshot;
     if (!snapshot || this.state.operation) return { status: "unavailable" };
@@ -561,7 +561,7 @@ export class RemotePushController {
     this.emit({ reason: "operation-start", toolbarChanged: true, dialogChanged: true });
     try {
       const outcome = kind === "fetch"
-        ? await this.gateway.fetchRemote(snapshot.root, remote!.name, includeFetchTags, operationId)
+        ? await this.gateway.fetchRemote(snapshot.root, remote!.name, fetchTagMode, operationId)
         : kind === "pull"
           ? await this.gateway.pullCurrent(snapshot.root, operationId)
           : await this.gateway.pushCurrent(

@@ -486,6 +486,14 @@ pub enum PushMode {
     ForceWithLease,
 }
 
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum FetchTagMode {
+    None,
+    Follow,
+    All,
+}
+
 #[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum PushTagMode {

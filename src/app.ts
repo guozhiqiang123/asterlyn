@@ -383,6 +383,7 @@ import type {
   CommitDetails,
   CommitFileChange,
   CommitSummary,
+  FetchTagMode,
   FileChange,
   GitOperationAction,
   GitOperationKind, GitResetMode, GitResetPlan, HeadCommitMutationKind,
@@ -1217,12 +1218,7 @@ export class AsterlynApp {
       {
         reconcileRefreshedHistory: (snapshot, preferTip) => {
           this.reconcileHistoryScope(snapshot);
-          const query = this.activeHistoryQuery();
-          if (isSnapshotHistoryQuery(query)) {
-            this.installSnapshotHistory(snapshot, preferTip, true);
-          } else {
-            this.historyReadRuntime.details.loadQuery(snapshot.root, query);
-          }
+          this.historyReadRuntime.details.reconcileHistory(snapshot, this.activeHistoryQuery(), preferTip);
         },
         reconcileWorkingDocument: (snapshot, reloadIfValid) =>
           this.reconcileWorkingDocument(snapshot, reloadIfValid),
@@ -3743,7 +3739,7 @@ export class AsterlynApp {
     }
     if (!(await this.saveDirtyTabsBefore(this.localization.catalog.common.prepareStrategy(this.localization.catalog.remote.strategies[strategy])))) return;
     if (this.remoteState.dialog === "update") this.closeRemoteDialog(false);
-    if (!(await this.runRemoteOperation("fetch", "interactive", false))) return;
+    if (!(await this.runRemoteOperation("fetch", "interactive", "none"))) return;
 
     const snapshot = this.windowSession.repository.state.snapshot;
     const remote = this.remoteState.selectedRemote;
@@ -3798,7 +3794,7 @@ export class AsterlynApp {
     const policy = remotePolicy(snapshot, this.remoteState.selectedRemote, this.localization);
     if (!policy.fetch.enabled || !policy.selectedRemote) return false;
     const revision = this.windowSession.repository.state.revision;
-    await this.runRemoteOperation("fetch", "background", false);
+    await this.runRemoteOperation("fetch", "background");
     return this.windowSession.repository.state.snapshot?.root === snapshot.root &&
       this.windowSession.repository.state.revision > revision;
   }
@@ -3806,7 +3802,7 @@ export class AsterlynApp {
   private async runRemoteOperation(
     kind: "fetch" | "pull" | "push",
     presentation: "interactive" | "background" = "interactive",
-    includeFetchTags = true,
+    fetchTagMode?: FetchTagMode,
   ): Promise<boolean> {
     const snapshot = this.windowSession.repository.state.snapshot;
     if (!snapshot || this.state.loading || this.remoteState.operation) return false;
@@ -3836,7 +3832,7 @@ export class AsterlynApp {
     let failureMessage: string | null = null;
 
     try {
-      const result = await this.remoteRuntime.push.runOperation(kind, background, includeFetchTags);
+      const result = await this.remoteRuntime.push.runOperation(kind, background, fetchTagMode);
       if (generation !== this.windowSession.generation || result.status === "stale") return false;
       if (result.status === "success") {
         const feedback = remoteOperationCompletionFeedback(
@@ -7746,9 +7742,8 @@ export class AsterlynApp {
   private installSnapshotHistory(
     snapshot: RepositorySnapshot,
     preferTip = false,
-    preserveFilters = false,
   ): void {
-    if (!preserveFilters) this.resetHistoryFilters();
+    this.resetHistoryFilters();
     this.historyReadRuntime.details.installSnapshot(
       snapshot.root,
       snapshot.commits,
@@ -8462,7 +8457,7 @@ export class AsterlynApp {
 
   private async fetchConfiguredRemote(root: string, remote: string): Promise<boolean> {
     const copy = this.localization.catalog.remote;
-    return this.runBranchMutation(copy.operationInProgress(copy.actionNames.fetch), copy.operationCompleted(copy.actionNames.fetch), () => bridge.fetchRemote(root, remote, true, `remote-management-${++this.branchMutationSequence}`));
+    return this.runBranchMutation(copy.operationInProgress(copy.actionNames.fetch), copy.operationCompleted(copy.actionNames.fetch), () => bridge.fetchRemote(root, remote, "all", `remote-management-${++this.branchMutationSequence}`));
   }
 
   private async runBranchMutation(

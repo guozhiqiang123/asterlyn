@@ -2,6 +2,7 @@ import type {
   CommitComparisonDiffResult,
   CommitDetails,
   CommitDiffResult,
+  FetchTagMode,
   ImageDiffPreview,
   PushMode,
   PushPreview,
@@ -112,7 +113,7 @@ export interface RemotePushGateway {
   fetchRemote(
     repositoryRoot: string,
     remote: string,
-    includeTags: boolean,
+    tagMode: FetchTagMode,
     operationId: string,
   ): Promise<RepositoryMutationOutcome>;
   pullCurrent(repositoryRoot: string, operationId: string): Promise<RepositoryMutationOutcome>;
