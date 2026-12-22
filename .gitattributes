@@ -1,3 +1,7 @@
 # Native protocol generators emit canonical LF bytes on every platform.
 src/protocol/generated-native-language-types.ts text eol=lf
 src/protocol/generated-native-language-schema.ts text eol=lf
+packages/plugin-sdk/generated-language-catalog.ts text eol=lf
+packages/plugin-sdk/generated-language-recipes.ts text eol=lf
+src/protocol/generated-language-catalog-schema.ts text eol=lf
+src/protocol/generated-language-recipe-schema.ts text eol=lf
