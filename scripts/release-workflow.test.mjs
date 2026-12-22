@@ -56,6 +56,17 @@ test("pull-request preview packaging remains credential-free and ad-hoc", () => 
   assert.doesNotMatch(previewWorkflow, /secrets\.APPLE_/);
 });
 
+test("macOS preview and release packages use matching native runners", () => {
+  const runners = (workflow) => Object.fromEntries(
+    [...workflow.matchAll(/platform: (macos-[\w-]+)\s+target: (\w+)-apple-darwin/g)]
+      .map(([, runner, arch]) => [arch, runner]),
+  );
+  const preview = runners(previewWorkflow);
+  assert.deepEqual(preview, runners(releaseWorkflow));
+  assert.match(preview.aarch64, /^macos-\d+$/);
+  assert.match(preview.x86_64, /^macos-\d+-intel$/);
+});
+
 test("release versions are synchronized and tag-bound", () => {
   const releaseVersion = JSON.parse(read("package.json")).version;
   const releaseTag = `v${releaseVersion}`;

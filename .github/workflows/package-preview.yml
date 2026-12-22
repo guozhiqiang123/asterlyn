@@ -141,14 +141,14 @@ jobs:
             smoke-executable: target/release/asterlyn.exe
             apple_signing_identity: ""
           - label: macOS Apple Silicon
-            platform: macos-latest
+            platform: macos-15
             target: aarch64-apple-darwin
             args: --target aarch64-apple-darwin
             bundle-root: target/aarch64-apple-darwin/release/bundle
             smoke-executable: target/aarch64-apple-darwin/release/bundle/macos/Asterlyn.app/Contents/MacOS/asterlyn
             apple_signing_identity: "-"
           - label: macOS Intel
-            platform: macos-latest
+            platform: macos-15-intel
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
             bundle-root: target/x86_64-apple-darwin/release/bundle

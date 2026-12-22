@@ -6,7 +6,11 @@
 
 - Linux x86_64 on Ubuntu 22.04.
 - Windows x86_64 on the current GitHub-hosted Windows image.
-- macOS Apple Silicon and Intel on the current GitHub-hosted macOS image.
+- macOS Apple Silicon on `macos-15` and Intel on `macos-15-intel`, matching the Release workflow.
+
+Each macOS preview builds and smoke-tests on its target architecture. The Intel job can run
+independently of ARM64 runner capacity. The core language checks use the same `macos-15` image
+as the Apple Silicon preview.
 
 The workflow uploads unsigned Windows/Linux and ad-hoc-signed macOS short-lived workflow artifacts plus a SHA-256 manifest for every target. It does not create a Git tag or GitHub Release and does not receive signing, notarization, updater, or publishing credentials.
 
