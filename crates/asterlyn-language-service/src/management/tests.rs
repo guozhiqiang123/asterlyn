@@ -495,9 +495,11 @@ fn failed_or_cancelled_remove_keeps_the_old_installation_and_buffers_out_of_scop
         Err(ManagedInstallError::Cancelled)
     );
     assert_eq!(storage.index, before);
-    assert!(manager
-        .acquire_use(&artifact.id(), scope("one", "still-installed"))
-        .is_ok());
+    assert!(
+        manager
+            .acquire_use(&artifact.id(), scope("one", "still-installed"))
+            .is_ok()
+    );
 }
 
 #[test]
@@ -554,9 +556,11 @@ fn restart_discards_reviews_jobs_verification_and_uses_but_preserves_choices() {
     restarted
         .verify_existing(&artifact.id(), &proof(&artifact))
         .unwrap();
-    assert!(restarted
-        .acquire_use(&artifact.id(), scope("one", "new-session"))
-        .is_ok());
+    assert!(
+        restarted
+            .acquire_use(&artifact.id(), scope("one", "new-session"))
+            .is_ok()
+    );
     restarted.invalidate_artifact(&artifact.id()).unwrap();
     assert_eq!(
         restarted
@@ -633,13 +637,15 @@ fn review_job_and_terminal_history_limits_never_evict_active_state() {
             .unwrap_err(),
         ManagedInstallError::ResourceLimit
     );
-    assert!(manager
-        .prepare_install(
-            &owner,
-            plan(artifact("one", "1")),
-            now + MANAGEMENT_REVIEW_TTL + Duration::from_secs(1)
-        )
-        .is_ok());
+    assert!(
+        manager
+            .prepare_install(
+                &owner,
+                plan(artifact("one", "1")),
+                now + MANAGEMENT_REVIEW_TTL + Duration::from_secs(1)
+            )
+            .is_ok()
+    );
     let mut manager = super::tests::manager(Default::default());
     let mut tickets = Vec::new();
     for index in 0..MAX_OPERATIONS {

@@ -123,6 +123,11 @@ runs Asterlyn's canonical native inspector against the exact Release bytes. Set 
 The provided Release workflow checks out the oldest compatible host tag only for its inspector. The
 plugin runtime and dependencies still build from the isolated plugin repository.
 
+The TypeScript template requires Node.js 22 or newer for its development-only `tar` dependency.
+Use forward slashes in archive entries and manifest integrity keys on every platform. When checking
+an installed plugin, Asterlyn converts native Windows path separators back to forward slashes
+before comparing file names with those keys.
+
 Host Releases produced after this contract publish checksum-covered standalone inspector binaries
 named `asterlyn-plugin-inspect-<target>` (plus `.exe` on Windows). Until the first such Release is
 available, the template's pinned host-tag checkout is the reproducible fallback.

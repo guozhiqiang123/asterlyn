@@ -637,6 +637,10 @@ fn read_extracted_files(root: &Path) -> Result<BTreeMap<String, ArchiveFile>, Ad
             let relative = relative.to_str().ok_or_else(|| {
                 AdmissionError::InvalidPath("non-UTF-8 extracted path".to_owned())
             })?;
+            // Only paths reconstructed by the Windows filesystem have native
+            // separators. Archive entries and manifest keys must already use '/'.
+            #[cfg(windows)]
+            let relative = &relative.replace('\\', "/");
             let relative = validate_archive_path(relative)?;
             if !file_type.is_file() {
                 return Err(AdmissionError::UnsupportedEntry(relative));

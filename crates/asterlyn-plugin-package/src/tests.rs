@@ -456,6 +456,12 @@ fn revalidates_extracted_packages_and_rejects_local_tampering() {
     let admitted = extract_admitted_package(&valid_package(), &context(), &destination).unwrap();
     let report = inspect_extracted_package(&destination, &context()).unwrap();
     assert_eq!(report.plugin_id, "dev.asterlyn.example");
+    assert!(
+        report
+            .files
+            .iter()
+            .any(|file| file.path == "runtime/plugin.js")
+    );
     assert_eq!(report.content_digest, admitted.content_digest);
 
     fs::write(
@@ -469,6 +475,17 @@ fn revalidates_extracted_packages_and_rejects_local_tampering() {
             .to_string()
             .contains("SHA-256 mismatch")
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_literal_backslash_in_an_extracted_filename_is_not_a_directory_separator() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(directory.path().join(r"runtime\plugin.js"), RUNTIME).unwrap();
+    assert!(matches!(
+        read_extracted_files(directory.path()),
+        Err(AdmissionError::InvalidPath(_))
+    ));
 }
 
 #[test]
