@@ -374,10 +374,8 @@ export function validateDesktopResult<Command extends DesktopCommandName>(
         "credentialHelperConfigured",
       );
       assert(
-        result.transport === "https" ||
-          result.transport === "ssh" ||
-          result.transport === "local" ||
-          result.transport === "other",
+        typeof result.transport === "string" &&
+          ["http", "https", "ssh", "local", "other"].includes(result.transport),
         command,
         "transport must be a supported remote transport",
       );

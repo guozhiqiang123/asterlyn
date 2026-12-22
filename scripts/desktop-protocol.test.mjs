@@ -816,6 +816,14 @@ test("desktop response validation rejects malformed project-window routing resul
   );
 });
 
+test("desktop response validation accepts HTTP as a distinct remote transport", () => {
+  const status = {
+    remote: "origin", transport: "http", host: "git.example:8080", credentialAvailable: false,
+    credentialHelperConfigured: true, suggestedSshUrl: null,
+  };
+  assert.deepEqual(validateDesktopResult("read_remote_authentication", status), status);
+});
+
 test("desktop response validation rejects unknown remote transports", () => {
   assert.throws(
     () => validateDesktopResult("read_remote_authentication", {

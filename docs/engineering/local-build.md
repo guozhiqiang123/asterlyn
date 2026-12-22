@@ -65,6 +65,12 @@ The setup helper downloads distribution packages and extracts them into a user-o
 
 Deepin 23 may expose a GPU render node while denying the KMS buffer operation used by WebKitGTK, which results in a window that is present but never paints. Asterlyn selects WebKitGTK software compositing on Deepin when the standard `WEBKIT_DISABLE_COMPOSITING_MODE` variable is not already defined. Other Linux distributions keep the WebKitGTK default. This compatibility rule must be rechecked when the distribution WebKitGTK package changes.
 
+### Linux Git authentication
+
+Install Git's `git-credential-libsecret` and unlock the desktop login keyring. Asterlyn checks Git's executable directory and the launcher's PATH, then the executable at `~/.local/bin/git-credential-libsecret`. This last location also works when the desktop launcher omits the user's bin directory. Git interprets helper paths as commands, so the additional path must be absolute and contain only letters, digits, slash, dot, underscore and hyphen.
+
+The Git CLI and Asterlyn can have different credential sources. Store the credential for the exact protocol and host in the system keyring. Check fetch and push URLs separately when only one direction works. HTTPS supports the in-app token form. For an existing HTTP server, prefer migrating the remote to HTTPS or SSH. HTTP carries credentials without transport encryption and can only reuse a credential already available for that protocol. Asterlyn never copies credentials from plaintext stores or changes a remote automatically.
+
 ## Frontend-only development
 
 `npm run dev` starts the interface in browser demo mode when the Tauri bridge is absent. Demo mode is deliberately visible in the title bar and never claims to read or mutate the entered repository. It exists for fast layout, interaction, and accessibility work; native behavior is accepted only through Rust integration tests and a desktop smoke test.

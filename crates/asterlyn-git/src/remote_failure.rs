@@ -11,6 +11,11 @@ pub(crate) fn classify_remote_failure(stdout: &[u8], stderr: &[u8]) -> RemoteFai
     if [
         "authentication failed",
         "could not read username",
+        "could not read password",
+        "unable to get password from user",
+        "unable to get username from user",
+        "terminal prompts disabled",
+        "credential helper 'libsecret' told us to quit",
         "permission denied",
         "publickey",
         "access denied",
@@ -128,6 +133,16 @@ mod tests {
 
     #[test]
     fn classifies_remote_failures_without_exposing_child_output() {
+        for diagnostic in [
+            "fatal: unable to get password from user",
+            "fatal: could not read Password for 'http://user@git.invalid': terminal prompts disabled",
+            "git@git.invalid: Permission denied (publickey).",
+        ] {
+            assert_eq!(
+                classify_remote_failure(&[], diagnostic.as_bytes()),
+                RemoteFailureKind::Authentication
+            );
+        }
         assert_eq!(
             classify_remote_failure(&[], b"fatal: Authentication failed for secret"),
             RemoteFailureKind::Authentication

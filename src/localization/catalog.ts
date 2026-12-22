@@ -726,6 +726,7 @@ export interface RemoteCopy {
   tokenPlaceholder: string;
   credentialStorageNotice: string;
   credentialHelperMissing: string;
+  httpCredentialWarning: string;
   credentialHelperUnavailable: string;
   saveCredentialAndPush: string;
   savingCredential: string;

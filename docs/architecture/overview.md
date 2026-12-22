@@ -225,6 +225,7 @@ runtime-containment phases can be diagnosed without UI automation or access to c
 - A failed Git command returns its operation, exit status, and sanitized stderr.
 - A failed remote command returns only a typed authentication, network, rejection, or unknown category; bounded child output is discarded and remote URLs never enter application state.
 - Remote credentials remain inside an explicitly selected installed platform credential manager or the SSH agent. Asterlyn resets inherited Git credential helpers, disables terminal/askpass interaction and inherited Git tracing for these commands, and never stores a username, password, token, or authorization header in repository configuration or application state.
+- Linux also discovers the fixed user-local Git libsecret executable when the desktop PATH omits it. HTTP and HTTPS use separate credential lookups. The token entry point accepts HTTPS only. Non-interactive Git failures to obtain a password are reported as authentication failures without forwarding child output.
 - Unsupported repository states remain visible; they are not normalized into “clean.”
 - Invalid UTF-8 is decoded lossily for display while raw paths remain an acknowledged M1 limitation.
 - Crashes in optional services must not bring down the editor host.

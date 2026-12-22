@@ -459,8 +459,11 @@ function renderRemoteAuthenticationDialog(model: RemotePushDialogViewModel): str
   const error = authentication.error
     ? renderRemoteError(authentication.error, localization, "remote-authentication-error")
     : "";
-  const helperWarning = status.transport === "https" && !status.credentialHelperConfigured
+  const helperWarning = !status.credentialHelperConfigured
     ? `<div class="remote-dialog-warning" role="status">${escapeHtml(copy.credentialHelperMissing)}</div>`
+    : "";
+  const httpWarning = status.transport === "http"
+    ? `<div class="remote-dialog-warning" role="status">${escapeHtml(copy.httpCredentialWarning)}</div>${helperWarning}`
     : "";
   const https = status.transport === "https"
     ? `<form id="remote-https-auth-form" class="remote-authentication-method">
@@ -485,7 +488,7 @@ function renderRemoteAuthenticationDialog(model: RemotePushDialogViewModel): str
   return `<div class="remote-authentication-backdrop" role="presentation"><section class="dialog remote-authentication-dialog" role="dialog" aria-modal="true" aria-labelledby="remote-authentication-title" aria-describedby="remote-authentication-description">
     <div class="dialog-heading"><div><h2 id="remote-authentication-title">${escapeHtml(copy.authenticationTitle(host))}</h2></div><button class="icon-button" id="remote-authentication-close" type="button" aria-label="${escapeAttribute(localization.catalog.common.cancel)}" title="${escapeAttribute(localization.catalog.common.cancel)}" ${busy ? "disabled" : ""}>${icon("close", 18)}</button></div>
     <p id="remote-authentication-description">${escapeHtml(copy.authenticationDescription(status.remote))}</p>
-    ${error}<div class="remote-authentication-methods">${https}${ssh}</div>
+    ${error}${httpWarning}<div class="remote-authentication-methods">${https}${ssh}</div>
     <div class="dialog-actions"><button class="secondary-button" id="remote-authentication-recheck" type="button" ${busy ? "disabled" : ""}>${escapeHtml(authentication.checking ? copy.checkingAuthentication : copy.recheckAuthentication)}</button><button class="secondary-button" id="remote-authentication-cancel" type="button" ${busy ? "disabled" : ""}>${escapeHtml(localization.catalog.common.cancel)}</button></div>
   </section></div>`;
 }

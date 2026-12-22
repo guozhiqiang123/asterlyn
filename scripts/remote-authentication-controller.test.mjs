@@ -14,6 +14,18 @@ test("Push authentication preflight proceeds only with a local credential", asyn
   assert.equal(controller.state.checking, false);
 });
 
+test("HTTP can use an existing credential but never submits an HTTPS token", async () => {
+  let available = false;
+  const controller = createController({
+    readRemoteAuthentication: async () => status({ transport: "http", credentialAvailable: available }),
+    storeRemoteHttpsCredential: async () => assert.fail("HTTP must not store the HTTPS token"),
+  });
+  assert.equal(await controller.check("/repo", "origin"), "required");
+  assert.equal(await controller.storeHttpsCredential("developer", "test-token"), "stale");
+  available = true;
+  assert.equal(await controller.check("/repo", "origin"), "ready");
+});
+
 test("missing HTTPS credentials open a bounded authentication dialog before Push", async () => {
   const controller = createController({
     readRemoteAuthentication: async () => status(),

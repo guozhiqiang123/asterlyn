@@ -413,6 +413,21 @@ test("remote view renders explicit update and reviewed push boundaries", () => {
   assert.doesNotMatch(authentication, /remote-https-auth-form[\s\S]*type="submit" disabled/);
   assert.match(authentication, /push-dialog[^>]*aria-hidden="true" inert/);
 
+  const insecure = renderRemoteDialogContent({
+    ...viewModel(state),
+    authentication: {
+      checking: false, saving: null, error: null,
+      dialog: { repositoryRoot: "/repo", status: {
+        remote: "origin", transport: "http", host: "git.example", credentialAvailable: false,
+        credentialHelperConfigured: false, suggestedSshUrl: "git@git.example:team/repo.git",
+      } },
+    },
+  });
+  assert.match(insecure, /unencrypted HTTP/);
+  assert.match(insecure, /git-credential-libsecret/);
+  assert.match(insecure, /remote-ssh-auth-form/);
+  assert.doesNotMatch(insecure, /remote-https-auth-form|remote-auth-token/);
+
   state.pushPreviewLoading = false;
   state.pushPreview = pushPreview({
     headOid: "same",

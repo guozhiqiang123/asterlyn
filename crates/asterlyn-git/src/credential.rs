@@ -17,7 +17,7 @@ pub(crate) struct RemoteEndpoint {
 
 pub(crate) struct CredentialService<'a> {
     root: &'a Path,
-    helper: Option<&'static str>,
+    helper: Option<String>,
 }
 
 impl<'a> CredentialService<'a> {
@@ -28,12 +28,12 @@ impl<'a> CredentialService<'a> {
         })
     }
 
-    pub(crate) fn helper(&self) -> Option<&'static str> {
-        self.helper
+    pub(crate) fn helper(&self) -> Option<&str> {
+        self.helper.as_deref()
     }
 
     pub(crate) fn credential_available(&self, endpoint: &RemoteEndpoint) -> Result<bool, GitError> {
-        let Some(helper) = self.helper else {
+        let Some(helper) = self.helper() else {
             return Ok(false);
         };
         let mut input = credential_input(endpoint, endpoint.username.as_deref(), None);
@@ -52,7 +52,7 @@ impl<'a> CredentialService<'a> {
         username: &str,
         token: &str,
     ) -> Result<(), GitError> {
-        let helper = self.helper.ok_or_else(|| GitError::InvalidInput {
+        let helper = self.helper().ok_or_else(|| GitError::InvalidInput {
             field: "credential helper".to_string(),
             message:
                 "no supported secure Git credential manager is installed; install one or use SSH"
@@ -116,18 +116,20 @@ pub(crate) fn parse_remote_endpoint(url: &str) -> RemoteEndpoint {
     if value.is_empty() || value.contains(['\0', '\r', '\n']) {
         return remote_endpoint(RemoteTransport::Other, None, None, None, None);
     }
-    if let Some(rest) = value.strip_prefix("https://") {
+    if let Some((transport, rest)) = value
+        .strip_prefix("https://")
+        .map(|rest| (RemoteTransport::Https, rest))
+        .or_else(|| {
+            value
+                .strip_prefix("http://")
+                .map(|rest| (RemoteTransport::Http, rest))
+        })
+    {
         let (authority, path) = split_remote_authority(rest);
         let (username, host) = split_remote_user(authority);
         let path = clean_remote_path(path);
         let suggested_ssh_url = suggested_ssh_url(host, path.as_deref());
-        return remote_endpoint(
-            RemoteTransport::Https,
-            nonempty(host),
-            path,
-            username,
-            suggested_ssh_url,
-        );
+        return remote_endpoint(transport, nonempty(host), path, username, suggested_ssh_url);
     }
     if let Some(rest) = value.strip_prefix("ssh://") {
         let (authority, path) = split_remote_authority(rest);
@@ -139,6 +141,10 @@ pub(crate) fn parse_remote_endpoint(url: &str) -> RemoteEndpoint {
             username,
             None,
         );
+    }
+    // An unsupported URL scheme is not an scp-style host:path.
+    if value.contains("://") && !value.starts_with("file://") {
+        return remote_endpoint(RemoteTransport::Other, None, None, None, None);
     }
     if value.starts_with("file://")
         || value.starts_with('/')
@@ -185,9 +191,7 @@ pub(crate) fn validate_credential_field(
     Ok(())
 }
 
-pub(crate) fn discover_platform_credential_helper(
-    root: &Path,
-) -> Result<Option<&'static str>, GitError> {
+pub(crate) fn discover_platform_credential_helper(root: &Path) -> Result<Option<String>, GitError> {
     #[cfg(target_os = "macos")]
     const CANDIDATES: &[&str] = &["osxkeychain"];
     #[cfg(target_os = "windows")]
@@ -212,12 +216,34 @@ pub(crate) fn discover_platform_credential_helper(
     let path_entries = std::env::var_os("PATH")
         .map(|value| std::env::split_paths(&value).collect::<Vec<_>>())
         .unwrap_or_default();
-    Ok(CANDIDATES.iter().copied().find(|candidate| {
+    let installed = CANDIDATES.iter().copied().find(|candidate| {
         credential_helper_file_exists(&exec_path, candidate)
             || path_entries
                 .iter()
                 .any(|entry| credential_helper_file_exists(entry, candidate))
-    }))
+    });
+    if let Some(helper) = installed {
+        return Ok(Some(helper.to_owned()));
+    }
+    // Desktop launchers on Linux often omit ~/.local/bin. Never import the repository's helpers.
+    #[cfg(target_os = "linux")]
+    return Ok(std::env::home_dir().and_then(|home| user_libsecret(&home)));
+    #[cfg(not(target_os = "linux"))]
+    Ok(None)
+}
+
+#[cfg(target_os = "linux")]
+fn user_libsecret(home: &Path) -> Option<String> {
+    let bin = home.join(".local/bin");
+    let path = bin.join("git-credential-libsecret");
+    // Git treats helper specifications as shell fragments, including absolute paths.
+    let name = path.to_str()?;
+    (path.is_absolute()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || "/._-".contains(c))
+        && credential_helper_file_exists(&bin, "libsecret"))
+    .then(|| name.to_owned())
 }
 
 pub(crate) fn ssh_identity_configured() -> bool {
@@ -296,7 +322,11 @@ fn credential_input(
     password: Option<&str>,
 ) -> Vec<u8> {
     let mut input = Vec::new();
-    input.extend_from_slice(b"protocol=https\n");
+    input.extend_from_slice(match endpoint.transport {
+        RemoteTransport::Http => b"protocol=http\n",
+        RemoteTransport::Https => b"protocol=https\n",
+        _ => unreachable!("credential lookup is limited to HTTP(S)"),
+    });
     if let Some(host) = endpoint.host.as_deref() {
         input.extend_from_slice(b"host=");
         input.extend_from_slice(host.as_bytes());
@@ -330,8 +360,18 @@ fn credential_output_has_secret(output: &[u8]) -> bool {
 
 fn credential_helper_file_exists(directory: &Path, helper: &str) -> bool {
     let executable = directory.join(format!("git-credential-{helper}"));
-    executable.is_file()
-        || cfg!(target_os = "windows") && executable.with_extension("exe").is_file()
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        executable
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        executable.is_file()
+            || cfg!(target_os = "windows") && executable.with_extension("exe").is_file()
+    }
 }
 
 fn output_path(output: &Output, context: &str) -> Result<PathBuf, GitError> {
@@ -349,6 +389,48 @@ fn output_path(output: &Output, context: &str) -> Result<PathBuf, GitError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_credentials_are_scoped_to_the_original_protocol_and_port() {
+        let endpoint = parse_remote_endpoint(
+            "http://user:discard-me@git.example:8080/team/repo.git?ignored=true",
+        );
+        assert_eq!(endpoint.transport, RemoteTransport::Http);
+        assert_eq!(endpoint.host.as_deref(), Some("git.example:8080"));
+        assert_eq!(
+            credential_input(&endpoint, endpoint.username.as_deref(), None),
+            b"protocol=http\nhost=git.example:8080\npath=team/repo.git\nusername=user\n\n"
+        );
+        let secure = parse_remote_endpoint("https://git.example:8080/team/repo.git");
+        assert!(credential_input(&secure, None, None).starts_with(b"protocol=https\n"));
+        assert_eq!(
+            parse_remote_endpoint("custom://git.example/a").transport,
+            RemoteTransport::Other
+        );
+        assert_eq!(
+            parse_remote_endpoint("git@git.example:team/repo.git").transport,
+            RemoteTransport::Ssh
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn desktop_helper_requires_an_executable_at_a_safe_absolute_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let dir = home.join(".local/bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let helper = dir.join("git-credential-libsecret");
+        std::fs::write(&helper, b"").unwrap();
+        assert!(user_libsecret(home).is_none());
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(user_libsecret(home).as_deref(), helper.to_str());
+        let unsafe_home = home.join("untrusted;command");
+        std::os::unix::fs::symlink(home, &unsafe_home).unwrap();
+        assert!(user_libsecret(&unsafe_home).is_none());
+        assert!(user_libsecret(Path::new(".")).is_none());
+    }
 
     #[test]
     fn parses_https_without_retaining_embedded_password() {
@@ -377,7 +459,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let service = CredentialService {
             root: root.path(),
-            helper: Some("!f() { cat >&2; exit 1; }; f"),
+            helper: Some("!f() { cat >&2; exit 1; }; f".to_owned()),
         };
         let endpoint = parse_remote_endpoint("https://example.invalid/owner/repository.git");
         let result = service.store(&endpoint, "developer", "submitted-secret");

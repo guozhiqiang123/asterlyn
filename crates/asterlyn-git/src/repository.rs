@@ -4091,16 +4091,18 @@ impl GitRepository {
         let url = self.remote_push_url(&remote.name)?;
         let endpoint = parse_remote_endpoint(&url);
         let credential_service = match endpoint.transport {
-            RemoteTransport::Https => Some(CredentialService::discover(&self.root)?),
+            RemoteTransport::Http | RemoteTransport::Https => {
+                Some(CredentialService::discover(&self.root)?)
+            }
             _ => None,
         };
         let credential_helper_configured = credential_service
             .as_ref()
             .is_some_and(|service| service.helper().is_some());
         let credential_available = match endpoint.transport {
-            RemoteTransport::Https => credential_service
+            RemoteTransport::Http | RemoteTransport::Https => credential_service
                 .as_ref()
-                .expect("HTTPS initializes credential service")
+                .expect("HTTP(S) initializes credential service")
                 .credential_available(&endpoint)?,
             RemoteTransport::Ssh => ssh_identity_configured(),
             RemoteTransport::Local => true,
@@ -10214,6 +10216,33 @@ mod tests {
             )
         );
         assert!(!credential_file.exists());
+    }
+
+    #[test]
+    fn http_remote_uses_credential_preflight_but_never_accepts_an_https_token() {
+        let fixture = remote_fixture();
+        git(
+            &fixture.local,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "http://git.invalid:8080/team/repo.git",
+            ],
+        );
+        let repository = GitRepository::open(&fixture.local).unwrap();
+        let status = repository.remote_authentication_status("origin").unwrap();
+        assert_eq!(status.transport, RemoteTransport::Http);
+        assert_eq!(status.host.as_deref(), Some("git.invalid:8080"));
+        assert!(!status.credential_available);
+        assert!(matches!(
+            repository.store_remote_https_credential("origin", "tester", "not-a-real-token"),
+            Err(GitError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            repository.configure_remote_ssh("origin", "http://git.invalid/repo.git"),
+            Err(GitError::InvalidInput { .. })
+        ));
     }
 
     #[test]

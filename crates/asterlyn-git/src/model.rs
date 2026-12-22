@@ -344,6 +344,7 @@ pub struct RemoteMutationPlan {
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteTransport {
+    Http,
     Https,
     Ssh,
     Local,

@@ -52,7 +52,7 @@ export interface AppUpdateInstallResult {
 
 export type { BranchMutationKind, BranchMutationPlan, BranchMutationRequest, GitResetMode, GitResetPlan, HeadCommitMutationKind, RemoteBranchDeletionTarget, RemoteMutationKind, RemoteMutationPlan, RemoteMutationRequest, TagMutationKind, TagMutationRequest, WorktreeCreationPlan, WorktreeCreationRequest, WorktreeRemovalReview } from "./git-reviewed-models.ts";
 
-export type RemoteTransport = "https" | "ssh" | "local" | "other";
+export type RemoteTransport = "http" | "https" | "ssh" | "local" | "other";
 
 export interface RemoteAuthenticationStatus {
   remote: string;
