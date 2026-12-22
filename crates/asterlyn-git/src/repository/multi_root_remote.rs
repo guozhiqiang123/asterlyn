@@ -113,7 +113,7 @@ impl GitRepository {
         tag_mode: PushTagMode,
         preview_token: &str,
         cancellation: &CancellationToken,
-    ) -> Result<(), GitError> {
+    ) -> Result<Option<crate::PushTagWarning>, GitError> {
         let RepositoryPushTarget {
             repository_id,
             remote,

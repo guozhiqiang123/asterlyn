@@ -605,7 +605,10 @@ export const ZH_CN = {
     pushCommitsTo: (branch) => `将提交推送到 ${branch}`, currentBranchFallback: "当前分支", cancelPushConfirmation: "取消推送确认",
     pushReviewDescription: "写入所选远程仓库之前，审查准确的当前分支路径、传出提交、汇总文件更改、可选标签和推送模式。",
     forcePushNote: "强制推送使用绑定到上次获取的目标对象的准确 --force-with-lease。如果远程仓库已更改，Git 会拒绝推送。",
-    ordinaryPushNote: "普通推送不会重写目标。", tagsAndRetryNote: "仅在启用复选框时发送标签。操作被拒绝后会结束；Asterlyn 不会自动重试。",
+    ordinaryPushNote: "普通推送不会重写目标。分支和标签可能分别推送成功。",
+    tagsAndRetryNote: "选择“当前分支”只补推远端缺少的附注标签。推送被拒绝后不会自动重试。",
+    pushTagWarning: (updated, published, rejected, names) =>
+      `${updated ? "分支已推送" : "分支已是最新"}。已推送 ${published} 个新标签，${rejected} 个标签未推送（${names}）。未覆盖远端同名标签。`,
     pushTags: "推送标签：", tagScope: "标签范围", all: "全部", refreshingReview: "正在刷新审查…", cancelPush: "取消推送", pushing: "正在推送…",
     checkingAuthentication: "正在检查身份验证…",
     authenticationTitle: (host) => `登录 ${host}`,

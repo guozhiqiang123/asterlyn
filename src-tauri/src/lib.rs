@@ -111,6 +111,8 @@ enum RepositoryStateSlice {
 struct RepositoryMutationOutcome {
     snapshot: RepositorySnapshot,
     invalidated_slices: Vec<RepositoryStateSlice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    push_tag_warning: Option<asterlyn_git::PushTagWarning>,
 }
 
 #[derive(serde::Serialize)]

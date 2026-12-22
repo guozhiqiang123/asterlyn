@@ -3829,6 +3829,7 @@ export class AsterlynApp {
     let failed = false;
     let completionMessage = this.localization.catalog.remote.operationCompleted(actionName);
     let announceCompletion = false;
+    let warnOnCompletion = false;
     let failureMessage: string | null = null;
 
     try {
@@ -3843,6 +3844,7 @@ export class AsterlynApp {
         );
         completionMessage = feedback.message;
         announceCompletion = feedback.prominent;
+        warnOnCompletion = Boolean(feedback.warning);
         const next = this.repositoryIntegration.acceptRemoteOutcome(result.outcome, false, !background);
         if (kind === "pull") {
           this.captureMountedTextEditor();
@@ -3898,7 +3900,8 @@ export class AsterlynApp {
       if (generation === this.windowSession.generation) {
         if (!background) this.setLoading(false, this.localization.catalog.common.ready);
         if (succeeded && !background) {
-          if (announceCompletion) this.showInformation(completionMessage);
+          if (warnOnCompletion) this.showWarning(completionMessage);
+          else if (announceCompletion) this.showInformation(completionMessage);
           else this.setStatus(completionMessage, "success");
         } else if (failed) {
           this.setStatus(

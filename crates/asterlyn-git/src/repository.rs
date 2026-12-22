@@ -43,6 +43,7 @@ mod multi_root_changes;
 mod multi_root_remote;
 mod remote_branch_sync;
 mod remote_fetch;
+mod remote_push;
 pub use remote_branch_sync::BranchPushTarget;
 mod stash_creation;
 mod worktree;
@@ -4254,7 +4255,7 @@ impl GitRepository {
         tag_mode: PushTagMode,
         expected_preview_token: &str,
         cancellation: &CancellationToken,
-    ) -> Result<(), GitError> {
+    ) -> Result<Option<crate::PushTagWarning>, GitError> {
         self.push_current_with_destination(
             remote,
             mode,
@@ -4273,7 +4274,7 @@ impl GitRepository {
         expected_preview_token: &str,
         cancellation: &CancellationToken,
         destination_branch: Option<&str>,
-    ) -> Result<(), GitError> {
+    ) -> Result<Option<crate::PushTagWarning>, GitError> {
         self.push_current_with_options_internal(
             remote,
             Some(expected_preview_token),
@@ -4491,6 +4492,7 @@ impl GitRepository {
                 source_branch: None,
             },
         )
+        .map(|_| ())
     }
 
     fn push_current_with_options_internal<F>(
@@ -4500,7 +4502,7 @@ impl GitRepository {
         cancellation: &CancellationToken,
         before_execute: F,
         options: PushExecutionOptions<'_>,
-    ) -> Result<(), GitError>
+    ) -> Result<Option<crate::PushTagWarning>, GitError>
     where
         F: FnOnce(),
     {
@@ -4548,35 +4550,6 @@ impl GitRepository {
             _ => {}
         }
 
-        let mut args = vec![
-            OsString::from("-c"),
-            OsString::from("push.followTags=false"),
-            OsString::from("-c"),
-            OsString::from("push.recurseSubmodules=no"),
-            OsString::from("push"),
-            OsString::from("--porcelain"),
-            OsString::from("--no-progress"),
-            OsString::from("--no-mirror"),
-            OsString::from("--no-follow-tags"),
-            OsString::from("--no-signed"),
-            OsString::from("--recurse-submodules=no"),
-        ];
-        if !tags.is_empty() {
-            // A branch rejection must not publish only the independent tag refspecs.
-            // Unsupported atomic pushes fail closed instead of degrading to partial success.
-            args.push(OsString::from("--atomic"));
-        }
-        match mode {
-            PushMode::Ordinary => args.push(OsString::from("--no-force")),
-            PushMode::ForceWithLease => args.push(OsString::from(format!(
-                "--force-with-lease={}:{}",
-                target.destination_ref,
-                target
-                    .comparison_base_oid
-                    .as_deref()
-                    .expect("force-with-lease availability was checked")
-            ))),
-        }
         self.ensure_no_repository_operation("push")?;
         let before_push = self.push_target_context(remote, destination_branch, source_branch)?;
         let before_tags = self.push_tags(&before_push, tag_mode)?;
@@ -4589,16 +4562,7 @@ impl GitRepository {
             });
         }
         before_execute();
-        args.extend([OsString::from("--"), OsString::from(&target.remote)]);
-        args.push(OsString::from(format!(
-            "{}:{}",
-            target.head_oid, target.destination_ref
-        )));
-        args.extend(
-            tags.iter()
-                .map(|tag| OsString::from(format!("{}:{}", tag.object_oid, tag.full_ref))),
-        );
-        self.run_remote_operation("push", &target.remote, args, cancellation, true, true)?;
+        let warning = self.publish_reviewed_refs(&target, mode, tag_mode, &tags, cancellation)?;
         if target.set_upstream_after_push {
             let tracking_ref = format!("refs/remotes/{}/{}", target.remote, target.branch);
             if self
@@ -4621,7 +4585,7 @@ impl GitRepository {
                 });
             }
         }
-        Ok(())
+        Ok(warning)
     }
 
     fn push_preview_files(
@@ -4691,7 +4655,7 @@ impl GitRepository {
         }
         let mut args = vec![
             OsString::from("for-each-ref"),
-            OsString::from("--format=%(refname)%00%(objectname)"),
+            OsString::from("--format=%(refname)%00%(objectname)%00%(objecttype)"),
         ];
         if mode == PushTagMode::CurrentBranch {
             args.push(OsString::from(format!("--merged={}", target.head_oid)));
@@ -4704,10 +4668,13 @@ impl GitRepository {
             if record.is_empty() {
                 continue;
             }
-            let mut fields = record.splitn(2, |byte| *byte == 0);
+            let mut fields = record.splitn(3, |byte| *byte == 0);
             let full_ref = String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned();
             let object_oid =
                 String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned();
+            if mode == PushTagMode::CurrentBranch && fields.next() != Some(b"tag".as_slice()) {
+                continue;
+            }
             if !full_ref.starts_with("refs/tags/") || object_oid.is_empty() {
                 return Err(GitError::Parse {
                     context: "push tags".to_string(),
@@ -5417,6 +5384,24 @@ impl GitRepository {
         repository_state_may_have_changed: bool,
         remote_state_may_have_changed: bool,
     ) -> Result<Output, GitError> {
+        let output = self.remote_output(
+            operation,
+            args,
+            cancellation,
+            repository_state_may_have_changed,
+            remote_state_may_have_changed,
+        )?;
+        Self::checked_remote_output(operation, remote, output)
+    }
+
+    fn remote_output(
+        &self,
+        operation: &str,
+        args: Vec<OsString>,
+        cancellation: &CancellationToken,
+        repository_state_may_have_changed: bool,
+        remote_state_may_have_changed: bool,
+    ) -> Result<Output, GitError> {
         let credential_helper = discover_platform_credential_helper(&self.root)?;
         let runner = credential_helper.map_or_else(
             || GitRunner::remote(&self.root),
@@ -5438,6 +5423,14 @@ impl GitRepository {
                 ));
             }
         };
+        Ok(output)
+    }
+
+    fn checked_remote_output(
+        operation: &str,
+        remote: &str,
+        output: Output,
+    ) -> Result<Output, GitError> {
         if output.status.success() {
             Ok(output)
         } else {
@@ -10006,11 +9999,21 @@ mod tests {
         let repository = GitRepository::open(&fixture.local).expect("repository opens");
         let base_oid = git_stdout(&fixture.local, &["rev-parse", "HEAD"]);
         let local_oid = commit_file(&fixture.local, "local.txt", "local\n", "Local outgoing");
-        git(&fixture.local, &["tag", "base-tag", &base_oid]);
-        git(&fixture.local, &["tag", "head-tag", &local_oid]);
+        git(
+            &fixture.local,
+            &["tag", "-a", "base-tag", "-m", "Base", &base_oid],
+        );
+        git(
+            &fixture.local,
+            &["tag", "-a", "head-tag", "-m", "Head", &local_oid],
+        );
+        git(&fixture.local, &["tag", "lightweight", &local_oid]);
         git(&fixture.local, &["checkout", "-b", "side", &base_oid]);
         let side_oid = commit_file(&fixture.local, "side.txt", "side\n", "Side commit");
-        git(&fixture.local, &["tag", "side-tag", &side_oid]);
+        git(
+            &fixture.local,
+            &["tag", "-a", "side-tag", "-m", "Side", &side_oid],
+        );
         git(&fixture.local, &["checkout", "main"]);
 
         let current_tags = repository
@@ -10027,7 +10030,7 @@ mod tests {
         let all_tags = repository
             .push_preview_with_tags("origin", PushTagMode::All, 0, 100)
             .expect("all tags load");
-        assert_eq!(all_tags.tags.len(), 3);
+        assert_eq!(all_tags.tags.len(), 4);
         assert_ne!(current_tags.preview_token, all_tags.preview_token);
 
         let remote_oid = commit_file(&fixture.peer, "remote.txt", "remote\n", "Remote movement");

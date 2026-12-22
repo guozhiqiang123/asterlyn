@@ -4,6 +4,7 @@ import type {
 } from "./generated-desktop-protocol";
 import { DESKTOP_RESULT_VALIDATORS } from "./generated-desktop-protocol.ts";
 import { assertCommitFilePreview } from "./validate-commit-file-preview.ts";
+import { assertPushTagWarning } from "./validate-push-tag-warning.ts";
 import { assertCommitFileComparison } from "./validate-commit-file-comparison.ts";
 import { assertCommitFileRestorePreview, assertFileRestoreApplyResult, assertFileRestoreRecoveryList } from "./validate-file-restore.ts";
 import { validatePluginTaskCacheDesktopResult } from "./plugin-task-cache.ts";
@@ -361,6 +362,7 @@ export function validateDesktopResult<Command extends DesktopCommandName>(
       const result = record(value, command);
       assert(isRepositorySnapshot(result.snapshot), command, "expected a mutation snapshot");
       assertRepositorySlices(result.invalidatedSlices, command);
+      if (result.pushTagWarning !== undefined) assertPushTagWarning(result.pushTagWarning, command);
       break;
     }
     case "remoteAuthenticationStatus": {

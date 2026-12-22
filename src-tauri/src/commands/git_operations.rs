@@ -854,7 +854,7 @@ pub(crate) async fn push_current(
         .to_string_lossy()
         .into_owned();
     git_operations
-        .run_remote(
+        .run_remote_with_result(
             repository_root,
             operation_id,
             "push",
@@ -875,15 +875,17 @@ pub(crate) async fn push_current(
             },
         )
         .await
-        .map(|snapshot| {
-            mutation_outcome(
+        .map(|(snapshot, push_tag_warning)| {
+            let mut outcome = mutation_outcome(
                 snapshot,
                 &[
                     RepositoryStateSlice::Head,
                     RepositoryStateSlice::Refs,
                     RepositoryStateSlice::History,
                 ],
-            )
+            );
+            outcome.push_tag_warning = push_tag_warning;
+            outcome
         })
 }
 
@@ -1094,6 +1096,7 @@ pub(super) fn mutation_outcome(
     RepositoryMutationOutcome {
         snapshot,
         invalidated_slices: invalidated_slices.to_vec(),
+        push_tag_warning: None,
     }
 }
 

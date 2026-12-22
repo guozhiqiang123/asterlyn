@@ -207,7 +207,7 @@ impl GitRepository {
         tag_mode: PushTagMode,
         expected_preview_token: &str,
         cancellation: &CancellationToken,
-    ) -> Result<(), GitError> {
+    ) -> Result<Option<crate::PushTagWarning>, GitError> {
         self.push_current_with_options_internal(
             remote,
             Some(expected_preview_token),

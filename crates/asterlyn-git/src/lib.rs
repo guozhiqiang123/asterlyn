@@ -11,6 +11,7 @@ mod text_diff;
 pub use error::{
     GitError, RemoteFailureKind, RemoteRefFailure, RemoteRefFailureReason, RemoteRefKind,
 };
+pub use model::PushTagWarning;
 pub use model::{
     BinaryDiffResult, BranchKind, BranchMutationKind, BranchMutationPlan, BranchMutationRequest,
     BranchMutationSourceKind, BranchState, BranchSummary, ChangeKind, CommitComparisonDetails,

@@ -7,8 +7,7 @@ use asterlyn_git::{
     RemoteRefFailureReason, RemoteRefKind,
 };
 
-#[test]
-fn atomic_push_reports_existing_tag_as_root_cause_without_updating_branch() {
+fn conflicting_tag_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let directory = tempfile::tempdir().expect("remote temp directory");
     let remote = directory.path().join("remote.git");
     let seed = directory.path().join("seed");
@@ -37,60 +36,141 @@ fn atomic_push_reports_existing_tag_as_root_cause_without_updating_branch() {
         &local,
         &["tag", "--force", "existing-tag", local_oid.as_str()],
     );
+    (directory, remote, local)
+}
 
-    let repository = GitRepository::open(&local).expect("repository opens");
+fn push(
+    local: &Path,
+    mode: PushMode,
+    tags: PushTagMode,
+) -> Result<Option<asterlyn_git::PushTagWarning>, GitError> {
+    let repository = GitRepository::open(local).unwrap();
     let preview = repository
-        .push_preview_with_tags("origin", PushTagMode::All, 0, 100)
-        .expect("tagged push preview loads");
-    let error = repository
-        .push_current_with_options(
-            "origin",
-            PushMode::Ordinary,
-            PushTagMode::All,
-            &preview.preview_token,
-            &CancellationToken::new(),
-        )
-        .expect_err("the remote rejects the existing tag");
+        .push_preview_with_tags("origin", tags, 0, 100)
+        .unwrap();
+    repository.push_current_with_options(
+        "origin",
+        mode,
+        tags,
+        &preview.preview_token,
+        &CancellationToken::new(),
+    )
+}
 
-    let serialized = serde_json::to_value(&error).expect("remote failure serializes");
-    assert_eq!(serialized["kind"], "remoteFailed");
-    assert_eq!(serialized["reason"], "rejected");
-    let serialized_failures = serialized["refFailures"]
-        .as_array()
-        .expect("ref failures serialize as a bounded array");
-    assert!(serialized_failures.iter().any(|failure| {
-        failure["refKind"] == "tag"
-            && failure["refName"] == "existing-tag"
-            && failure["reason"] == "alreadyExists"
-            && failure["primary"] == true
-    }));
+#[test]
+fn tag_collision_does_not_block_branch_or_new_tags() {
+    for mode in [PushMode::Ordinary, PushMode::ForceWithLease] {
+        let (_dir, remote, local) = conflicting_tag_fixture();
+        let previous = git_stdout(&remote, &["rev-parse", "main"]);
+        let tip = git_stdout(&local, &["rev-parse", "HEAD"]);
+        git(&local, &["tag", "new-tag"]);
+        git(&local, &["tag", "-a", "new-annotated", "-m", "new"]);
+        let warning = push(&local, mode, PushTagMode::All).unwrap().unwrap();
+        assert!(warning.branch_updated);
+        assert_eq!(warning.published, 2);
+        assert_eq!(warning.rejected, 1);
+        assert_eq!(warning.rejected_names, ["existing-tag"]);
+        assert_eq!(git_stdout(&remote, &["rev-parse", "main"]), tip);
+        assert_eq!(git_stdout(&remote, &["rev-parse", "new-tag"]), tip);
+        assert_eq!(
+            git_stdout(&remote, &["rev-parse", "new-annotated"]),
+            git_stdout(&local, &["rev-parse", "new-annotated"])
+        );
+        assert_eq!(
+            git_stdout(&remote, &["rev-parse", "existing-tag"]),
+            previous
+        );
+        assert_eq!(git_stdout(&local, &["rev-parse", "existing-tag"]), tip);
+    }
+}
 
+#[test]
+fn a_single_rejected_tag_without_any_update_is_still_a_failure() {
+    let (_dir, _remote, local) = conflicting_tag_fixture();
+    git(&local, &["push", "origin", "main"]);
+    let error = push(&local, PushMode::Ordinary, PushTagMode::All).unwrap_err();
     let GitError::RemoteFailed {
         reason,
         ref_failures,
         ..
     } = error
     else {
-        panic!("expected a typed remote failure");
+        panic!("expected tagged push failure")
     };
     assert_eq!(reason, RemoteFailureKind::Rejected);
-    assert!(ref_failures.iter().any(|failure| {
-        failure.primary
-            && failure.ref_kind == RemoteRefKind::Tag
-            && failure.ref_name == "existing-tag"
-            && failure.reason == RemoteRefFailureReason::AlreadyExists
-    }));
-    assert!(ref_failures.iter().any(|failure| {
-        !failure.primary && failure.reason == RemoteRefFailureReason::AtomicPushFailed
-    }));
+    assert!(ref_failures.iter().any(|f| f.primary
+        && f.ref_kind == RemoteRefKind::Tag
+        && f.ref_name == "existing-tag"
+        && f.reason == RemoteRefFailureReason::AlreadyExists));
+    git(&local, &["tag", "independent"]);
+    let warning = push(&local, PushMode::Ordinary, PushTagMode::All)
+        .unwrap()
+        .unwrap();
+    assert!(!warning.branch_updated);
+    assert_eq!(warning.published, 1);
+}
+
+#[test]
+fn first_publication_configures_the_upstream_even_if_a_tag_is_rejected() {
+    let (_dir, remote, local) = conflicting_tag_fixture();
+    git(&local, &["checkout", "-b", "publish-me"]);
+    let warning = push(&local, PushMode::Ordinary, PushTagMode::All)
+        .unwrap()
+        .unwrap();
+    assert!(warning.branch_updated);
+    assert_eq!(warning.published, 0);
     assert_eq!(
-        git_stdout(&remote, &["rev-parse", "refs/heads/main"]),
-        remote_base
+        git_stdout(&local, &["rev-parse", "--abbrev-ref", "@{upstream}"]),
+        "origin/publish-me"
     );
     assert_eq!(
-        git_stdout(&remote, &["rev-parse", "refs/tags/existing-tag"]),
-        remote_base
+        git_stdout(&remote, &["rev-parse", "publish-me"]),
+        git_stdout(&local, &["rev-parse", "HEAD"])
     );
+}
+
+#[test]
+fn follow_tags_publishes_only_missing_reachable_annotated_tags() {
+    let (_dir, remote, local) = conflicting_tag_fixture();
+    let previous = git_stdout(&remote, &["rev-parse", "existing-tag"]);
+    git(
+        &local,
+        &["tag", "-f", "-a", "existing-tag", "-m", "collision"],
+    );
+    git(&local, &["tag", "lightweight"]);
+    git(&local, &["tag", "-a", "release/v1", "-m", "new"]);
+    assert_eq!(
+        push(&local, PushMode::Ordinary, PushTagMode::CurrentBranch).unwrap(),
+        None
+    );
+    assert_eq!(
+        git_stdout(&remote, &["tag", "--list"]),
+        "existing-tag\nrelease/v1"
+    );
+    assert_eq!(
+        git_stdout(&remote, &["rev-parse", "existing-tag"]),
+        previous
+    );
+    assert_eq!(
+        git_stdout(&remote, &["rev-parse", "main"]),
+        git_stdout(&local, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        push(&local, PushMode::Ordinary, PushTagMode::CurrentBranch).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn branch_rejection_cannot_be_mistaken_for_partial_push_success() {
+    let (_dir, remote, local) = conflicting_tag_fixture();
+    let base = git_stdout(&remote, &["rev-parse", "main"]);
+    git(&local, &["tag", "new-tag"]);
+    git(&remote, &["config", "receive.denyCurrentBranch", "refuse"]);
+    git(&remote, &["config", "core.bare", "false"]);
+    let error = push(&local, PushMode::Ordinary, PushTagMode::All).unwrap_err();
+    assert!(matches!(error, GitError::RemoteFailed { .. }));
+    assert_eq!(git_stdout(&remote, &["rev-parse", "main"]), base);
 }
 
 fn configure_identity(repository: &Path) {

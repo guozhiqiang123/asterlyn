@@ -494,6 +494,15 @@ pub enum FetchTagMode {
     All,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushTagWarning {
+    pub branch_updated: bool,
+    pub published: usize,
+    pub rejected: usize,
+    pub rejected_names: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum PushTagMode {

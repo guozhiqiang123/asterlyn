@@ -660,7 +660,10 @@ export const EN_US: LocaleCatalog = {
     cancelPushConfirmation: "Cancel Push confirmation",
     pushReviewDescription: "Review the exact current-branch route, outgoing commits, aggregate changed files, optional tags, and push mode before writing to the selected remote.",
     forcePushNote: "Force Push uses an exact --force-with-lease bound to the last-fetched destination object. If the remote changed, Git rejects the push.",
-    ordinaryPushNote: "Ordinary Push never rewrites the destination.", tagsAndRetryNote: "Tags are sent only when the checkbox is enabled. A rejection ends the operation; Asterlyn never retries automatically.",
+    ordinaryPushNote: "Ordinary Push never rewrites the destination. Branch and tag updates can succeed independently.",
+    tagsAndRetryNote: "Current Branch sends only missing annotated tags reachable from this branch. Rejected updates are never retried automatically.",
+    pushTagWarning: (updated, published, rejected, names) =>
+      `${updated ? "Branch pushed" : "Branch already up to date"}. Pushed ${published} new ${published === 1 ? "tag" : "tags"}. ${rejected} ${rejected === 1 ? "tag was" : "tags were"} skipped (${names}). Existing remote tags were preserved.`,
     pushTags: "Push tags:", tagScope: "Tag scope", all: "All", refreshingReview: "Refreshing review…", cancelPush: "Cancel push", pushing: "Pushing…",
     checkingAuthentication: "Checking authentication…",
     authenticationTitle: (host) => `Authenticate with ${host}`,

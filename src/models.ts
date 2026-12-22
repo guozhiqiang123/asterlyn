@@ -451,6 +451,14 @@ export type WorkspaceWatchRecovery =
 export interface RepositoryMutationOutcome {
   snapshot: RepositorySnapshot;
   invalidatedSlices: RepositoryStateSlice[];
+  pushTagWarning?: PushTagWarning;
+}
+
+export interface PushTagWarning {
+  branchUpdated: boolean;
+  published: number;
+  rejected: number;
+  rejectedNames: string[];
 }
 
 export interface WorkingTreeMutationOutcome {

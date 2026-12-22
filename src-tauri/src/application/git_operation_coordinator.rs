@@ -71,6 +71,29 @@ impl GitOperationCoordinator {
     where
         F: FnOnce(&GitRepository, &CancellationToken) -> Result<(), GitError> + Send + 'static,
     {
+        self.run_remote_with_result(
+            repository_root,
+            operation_id,
+            operation,
+            snapshot_limit,
+            action,
+        )
+        .await
+        .map(|(snapshot, ())| snapshot)
+    }
+
+    pub(crate) async fn run_remote_with_result<F, T>(
+        &self,
+        repository_root: String,
+        operation_id: String,
+        operation: &str,
+        snapshot_limit: usize,
+        action: F,
+    ) -> Result<(RepositorySnapshot, T), GitError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&GitRepository, &CancellationToken) -> Result<T, GitError> + Send + 'static,
+    {
         let started = Instant::now();
         let diagnostic_context = self.diagnostics.get().map(|diagnostics| {
             let trace_id = diagnostics.next_trace_id("git-remote");
@@ -119,8 +142,10 @@ impl GitOperationCoordinator {
                         operation: "serialize Git mutations".to_string(),
                         message: "Git-mutation lock was poisoned".to_string(),
                     })?;
-                    action(&repository, &task_cancellation)?;
-                    repository.tracked_snapshot(snapshot_limit)
+                    let result = action(&repository, &task_cancellation)?;
+                    repository
+                        .tracked_snapshot(snapshot_limit)
+                        .map(|snapshot| (snapshot, result))
                 };
                 match worker_trace {
                     Some(trace) => with_trace(&trace, work),

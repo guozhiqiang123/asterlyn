@@ -709,6 +709,7 @@ export interface RemoteCopy {
   forcePushNote: string;
   ordinaryPushNote: string;
   tagsAndRetryNote: string;
+  pushTagWarning(branchUpdated: boolean, published: number, rejected: number, names: string): string;
   pushTags: string;
   tagScope: string;
   all: string;

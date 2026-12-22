@@ -379,6 +379,25 @@ test("desktop response validation rejects malformed command payloads", () => {
   );
 });
 
+test("only push_current accepts a bounded list of skipped tags on a mutation", () => {
+  const snapshot = {
+    root: "/repo", gitDir: "/repo/.git", branch: {}, repositoryRoots: [], changes: [],
+    commits: [], branches: [], remotes: [], untrackedState: "complete", operation: null,
+  };
+  const warning = { branchUpdated: true, published: 0, rejected: 1, rejectedNames: ["v1"] };
+  const outcome = { snapshot, invalidatedSlices: [], pushTagWarning: warning };
+  assert.equal(validateDesktopResult("push_current", outcome), outcome);
+  assert.throws(() => validateDesktopResult("fetch_remote", outcome), /push tag warning/);
+  for (const invalid of [
+    { branchUpdated: 1 }, { published: -1 }, { rejected: 0 }, { rejected: 1.5 },
+    { published: 1000 }, { rejectedNames: [] }, { rejectedNames: ["a\nb"] }, { rejectedNames: ["a".repeat(257)] },
+  ]) {
+    assert.throws(() => validateDesktopResult("push_current", {
+      ...outcome, pushTagWarning: { ...warning, ...invalid },
+    }), /push tag warning/);
+  }
+});
+
 test("desktop response validation accepts representative valid payloads", () => {
   assert.deepEqual(
     validateDesktopResult("open_project", { root: "/repo", repository: null }),
