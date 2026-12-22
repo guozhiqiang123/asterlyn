@@ -1,7 +1,7 @@
 # Asterlyn plugin developer guide
 
 - Status: experimental public baseline
-- Host baseline: Asterlyn `0.1.28`
+- Host baseline: Asterlyn `0.1.29`
 - Plugin SDK: `1.16.0` (unpublished development artifact; published 1.14.0 packages remain compatible) (SDK major `1`)
 - Package schema: `3`
 - Plugin-host protocol: `1`
